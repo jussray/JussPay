@@ -1,9 +1,7 @@
 const routes=Object.freeze({catalog:'GET',entitlements:'GET',checkout:'POST',portal:'POST',config:'GET'});
 const reply=(body,status=200)=>Response.json(body,{status,headers:{'cache-control':'no-store','x-content-type-options':'nosniff','x-robots-tag':'noindex'}});
 const err=(error,status)=>reply({error},status);
-export function publicAuthConfig(env){
-  try{const u=new URL(env.SUPABASE_URL),key=env.SUPABASE_PUBLISHABLE_KEY;if(u.protocol!=='https:'||u.origin!==env.SUPABASE_URL||typeof key!=='string'||!/^sb_publishable_[A-Za-z0-9_-]+$/.test(key))return null;return {url:u.origin,key};}catch{return null;}
-}
+export function accessAuthorization(request){const token=request.headers.get('cf-access-jwt-assertion');return token&&token.length<=8185&&/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(token)?'Bearer '+token:null;}
 async function readBody(r){
   if(!/^application\/json(?:\s*;|$)/i.test(r.headers.get('content-type')||''))throw Error('invalid_body');
   const reader=r.body?.getReader();if(!reader)throw Error('invalid_body');let n=0;const chunks=[];
@@ -15,11 +13,11 @@ export async function handleBilling(request,env){
   const u=new URL(request.url),name=u.pathname.slice('/api/account/'.length);
   if(!u.pathname.startsWith('/api/account/')||!Object.hasOwn(routes,name)||u.search)return err('not_found',404);
   if(request.method!==routes[name])return err('method_not_allowed',405);
-  if(env.SITE_BILLING_MODE!=='sandbox'||!env.BILLING_API)return err('sandbox_unavailable',503);
-  if(name==='config'){const c=publicAuthConfig(env);return c?reply(c):err('auth_unconfigured',503);}
-  const auth=request.headers.get('authorization');
-  if(name!=='catalog'&&(!auth||auth.length>8192||!/^Bearer [A-Za-z0-9._~-]+$/.test(auth)))return err('authentication_required',401);
-  const headers=new Headers({accept:'application/json'});if(name!=='catalog')headers.set('authorization',auth);
+  if(env.SITE_BILLING_MODE!=='sandbox'||env.SITE_AUTH_MODE!=='cloudflare-access'||!env.BILLING_API)return err('sandbox_unavailable',503);
+  const auth=accessAuthorization(request);
+  if(!auth)return err('authentication_required',401);
+  if(name==='config')return reply({provider:'cloudflare-access'});
+  const headers=new Headers({accept:'application/json',authorization:auth});
   let body;
   if(request.method==='POST'){
     if(request.headers.get('origin')!==u.origin)return err('origin_denied',403);
