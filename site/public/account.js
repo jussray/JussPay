@@ -1,22 +1,21 @@
 const $=id=>document.getElementById(id);
-let cfg,token,epoch=0;
+let verified=false,epoch=0;
 const status=msg=>{$('status').textContent=msg;};
-async function call(name,{method='GET',body,authenticated=true}={}){
+async function call(name,{method='GET',body}={}){
   const headers={accept:'application/json'};
-  if(authenticated){if(!token)throw Error('Sign in first.');headers.authorization='Bearer '+token;}
   if(body!==undefined)headers['content-type']='application/json';
-  const r=await fetch('/api/account/'+name,{method,headers,body:body===undefined?undefined:JSON.stringify(body),credentials:'omit',redirect:'error',cache:'no-store'});
-  if(!r.ok){if(r.status===401&&authenticated)clearSession();throw Error('Billing request unavailable ('+r.status+').');}
+  const r=await fetch('/api/account/'+name,{method,headers,body:body===undefined?undefined:JSON.stringify(body),credentials:'same-origin',redirect:'error',cache:'no-store'});
+  if(!r.ok){if(r.status===401||r.status===403)clearSession();throw Error('Billing request unavailable ('+r.status+').');}
   return r.json();
 }
-function clearSession(){epoch++;token=undefined;$('private').hidden=true;$('auth').hidden=false;$('rights').replaceChildren();$('catalog').replaceChildren();}
+function clearSession(){epoch++;verified=false;$('private').hidden=true;$('auth').hidden=false;$('rights').replaceChildren();$('catalog').replaceChildren();}
 function text(tag,value){const el=document.createElement(tag);el.textContent=value;return el;}
 function money(amount,currency){try{return new Intl.NumberFormat(undefined,{style:'currency',currency:currency.toUpperCase()}).format(amount/100);}catch{return 'Price unavailable';}}
 function redirectProvider(value,host){const u=new URL(value);if(u.protocol!=='https:'||u.hostname!==host||u.port||u.username||u.password)throw Error('Invalid provider URL.');location.assign(u.href);}
 async function loadAccount(){
   const current=epoch;
-  const [data,offers]=await Promise.all([call('entitlements'),call('catalog',{authenticated:false})]);
-  if(epoch!==current||!token)return;
+  const [data,offers]=await Promise.all([call('entitlements'),call('catalog')]);
+  if(epoch!==current)return;
   if(!Array.isArray(data.entitlements)||!Array.isArray(offers))throw Error('Invalid billing response.');
   $('rights').replaceChildren(...(data.entitlements.length?data.entitlements.map(row=>text('p',row.product+' · '+row.entitlements.join(', '))):[text('p','No active subscriptions.')]));
   $('catalog').replaceChildren();
@@ -32,23 +31,16 @@ async function loadAccount(){
       try{const terms=new URL(offer.termsUrl);if(terms.protocol!=='https:'||terms.username||terms.password)throw Error();const link=text('a','Read terms');link.href=terms.href;link.target='_blank';link.rel='noopener noreferrer';section.append(link);}catch{purchase.disabled=true;}
     }
     purchase.addEventListener('click',async()=>{
-      if(epoch!==current||!token)return;
+      if(epoch!==current||!verified)return;
       if(consent&&!consent.checked){status('Review and accept the renewal terms first.');return;}
       purchase.disabled=true;
       try{const body={product:offer.id};if(consent)body.introConsent={acceptsTerms:true,acceptsAutomaticRenewal:true,firstInvoiceAmountMinor:offer.introOffer.firstInvoiceAmountMinor,renewalAmountMinor:offer.unitAmount,interval:offer.interval,termsUrl:offer.termsUrl};
-        const result=await call('checkout',{method:'POST',body});if(epoch===current&&token)redirectProvider(result.url,'checkout.stripe.com');
+        const result=await call('checkout',{method:'POST',body});if(epoch===current&&verified)redirectProvider(result.url,'checkout.stripe.com');
       }catch(e){status(e.message);}finally{purchase.disabled=false;}
     });section.append(purchase);$('catalog').append(section);
   }
-  $('auth').hidden=true;$('private').hidden=false;status('Verified account. Sandbox mode.');
+  verified=true;$('auth').hidden=true;$('private').hidden=false;status('Verified account. Sandbox mode.');
 }
-$('login').addEventListener('submit',async e=>{
-  e.preventDefault();if(!cfg)return;const form=e.currentTarget,button=$('signin');button.disabled=true;clearSession();const current=epoch;
-  try{const r=await fetch(cfg.url+'/auth/v1/token?grant_type=password',{method:'POST',headers:{apikey:cfg.key,'content-type':'application/json'},body:JSON.stringify({email:form.elements.email.value,password:form.elements.password.value}),credentials:'omit',redirect:'error',cache:'no-store'});
-    const data=await r.json();if(!r.ok||typeof data.access_token!=='string')throw Error('Sign-in failed. Confirm your email and try again.');
-    if(epoch!==current)return;token=data.access_token;await loadAccount();
-  }catch(e){clearSession();status(e.message||'Sign-in failed.');}finally{form.elements.password.value='';button.disabled=false;}
-});
-$('logout').addEventListener('click',()=>{clearSession();status('Signed out.');});
-$('portal').addEventListener('click',async()=>{const current=epoch;try{const result=await call('portal',{method:'POST',body:{}});if(epoch===current&&token)redirectProvider(result.url,'billing.stripe.com');}catch(e){status(e.message);}});
-call('config',{authenticated:false}).then(c=>{cfg=c;$('signin').disabled=false;status('Sign in to continue.');}).catch(()=>status('Sandbox billing is not configured.'));
+$('logout').addEventListener('click',()=>{clearSession();location.assign('/cdn-cgi/access/logout');});
+$('portal').addEventListener('click',async()=>{const current=epoch;try{const result=await call('portal',{method:'POST',body:{}});if(epoch===current&&verified)redirectProvider(result.url,'billing.stripe.com');}catch(e){status(e.message);}});
+loadAccount().catch(()=>{clearSession();status('Verified account or sandbox billing unavailable. Sign in and retry.');});
