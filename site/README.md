@@ -48,3 +48,25 @@ This directory contains the user-approved emerald-and-gold immersive HTML design
 To deploy the public frontend separately: `npx wrangler deploy --config site/wrangler.jsonc`. **Do not** run a root backend deploy in place of the public frontend or change existing payment/secrets settings. Confirm the Cloudflare route table after deployment. The frontend has no live JussPay auth/checkout integration; a future authenticated product dashboard must use a reviewed identity and tenant isolation contract. No public payment controls should be represented as operational until an end-to-end paid-order receipt is verified.
 
 Run the isolated public Worker tests with `node --test site/test/worker.test.mjs`.
+
+## Preview gate for future asset-based releases
+
+The source SHA-256 check is necessary but not sufficient: the live Worker embeds
+the immersive HTML inline, whereas Wrangler packages the repository Worker
+with static assets. Before replacing the active production Worker, deploy the
+asset-based code to a separate **staging Worker** (do not route customer
+traffic there). Then run the read-only parity check with the staging HTTPS origin:
+
+```sh
+JUSSPAY_PUBLIC_PREVIEW_URL=https://YOUR-STAGING-WORKER.workers.dev \
+  node scripts/verify-public-http-parity.mjs
+```
+
+The script compares unauthenticated root HTML against the pinned live SHA-256,
+request status and headers, read-only account-session denial, HEAD requests and
+404 handling against production. It requires a valid, distinct HTTPS preview,
+fails closed on DNS errors or mismatches, and sends **no identity tokens or
+payments**. The `npm run site:deploy:safe` command enforces both the HTML lock
+and this preview gate before attempting any production deployment. Passing
+HTTP parity is not a substitute for browser/visual QA and authorized release
+approval. Do not assume a staging preview exists until verified.
