@@ -15,3 +15,17 @@ test('Supabase provider must explicitly confirm email and non-anonymous identity
   assert.equal(r.status,401);
  }
 });
+
+test('MFA assurance is returned only after provider-confirmed token and identity',async()=>{
+ const base={id:sub,aud:'authenticated',is_anonymous:false,email_confirmed_at:'2025-01-01T00:00:00Z'};
+ const c={...claim(),aal:'aal2'};
+ const env={SUPABASE_URL:'https://unit-test.supabase.co',SUPABASE_API_KEY:'unit-test-only',SUPABASE_FETCH:async()=>Response.json(base)};
+ const accepted=await auth.fetch(req(c),env);
+ assert.equal(accepted.status,200);
+ assert.equal((await accepted.json()).assurance,'aal2');
+ const ordinary=await auth.fetch(req({...c,aal:'aal1'}),env);
+ assert.notEqual((await ordinary.json()).assurance,'aal2');
+ const rejected=await auth.fetch(req(c),{...env,SUPABASE_FETCH:async()=>new Response('',{status:401})});
+ assert.equal(rejected.status,401);
+ assert.equal((await rejected.json()).assurance,undefined);
+});
