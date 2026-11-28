@@ -13,9 +13,14 @@
     {
       "binding": "BILLING_API",
       "service": "jusspay-site-billing-sandbox"
+    },
+    {
+      "binding": "AUTH",
+      "service": "jusspay-site-auth-sandbox"
     }
   ],
   "vars": {
-    "SITE_BILLING_MODE": "sandbox"
+    "SITE_BILLING_MODE": "sandbox",
+    "SITE_AUTH_MODE": "cloudflare-access"
   }
 }
