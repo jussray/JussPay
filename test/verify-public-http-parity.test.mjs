@@ -1,0 +1,51 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
+import {verifyPublicHttpParity} from '../scripts/verify-public-http-parity.mjs';
+
+const html='<!DOCTYPE html><html><body>JussPay immersive</body></html>';
+const sha256=createHash('sha256').update(html).digest('hex');
+const prod='https://jusspay.jussco.company';
+const preview='https://jusspay-public-qa.workers.dev';
+function mockFetch({mutate,seen=[]}={}){
+  return async (uri,options={})=>{
+    const u=new URL(uri),method=options.method||'GET';seen.push({hostname:u.hostname,path:u.pathname,method,redirect:options.redirect});
+    let status=200,body='';
+    if(u.pathname==='/')body=method==='HEAD'?'':html;
+    else if(u.pathname==='/account/session'&&method==='GET'){status=401;body=JSON.stringify({error:'authentication_required'});}
+    else if(u.pathname==='/account/session'&&method==='POST'){status=405;body=JSON.stringify({error:'method_not_allowed'});}
+    else {status=404;body='Not Found';}
+    const headers={'cache-control':'no-store','x-content-type-options':'nosniff','content-type':u.pathname==='/'?'text/html; charset=utf-8':u.pathname==='/account/session'?'application/json':'text/plain'};
+    const row=mutate?.({host:u.hostname,path:u.pathname,method,status,body,headers})||{status,body,headers};
+    return new Response(method==='HEAD'?null:row.body,{status:row.status,headers:row.headers});
+  };
+}
+test('requires a separate valid HTTPS preview URL without probing any endpoint',async()=>{
+  let calls=0;
+  for(const bad of [undefined,'','http://example.com','https://jusspay.jussco.company','https://u:p@safe.example','https://safe.example/a','https://safe.example/?x=1']){
+    const r=await verifyPublicHttpParity({previewUrl:bad,sha256,fetchImpl:async()=>{calls++;throw Error('unexpected');}});
+    assert.equal(r.ok,false);
+  }
+  assert.equal(calls,0);
+});
+test('matches exact immutable HTML and anonymous response contract in both environments',async()=>{
+  const seen=[];
+  const r=await verifyPublicHttpParity({previewUrl:preview,sha256,fetchImpl:mockFetch({seen})});
+  assert.deepEqual(r,{ok:true,reason:null});
+  assert.equal(seen.length,10);
+  assert.ok(seen.every(x=>x.redirect==='error'));
+  assert.ok(seen.some(x=>x.hostname==='jusspay-public-qa.workers.dev'));
+  assert.ok(seen.some(x=>x.hostname==='jusspay.jussco.company'));
+});
+test('fails closed when preview content, account authorization or cache behavior differs',async()=>{
+  const changes=[
+    row=>row.host==='jusspay-public-qa.workers.dev'&&row.path==='/'&&row.method==='GET'?{...row,body:html+'changed'}:row,
+    row=>row.host==='jusspay-public-qa.workers.dev'&&row.path==='/account/session'&&row.method==='GET'?{...row,status:200,body:'{}'}:row,
+    row=>row.host==='jusspay-public-qa.workers.dev'&&row.path==='/'&&row.method==='GET'?{...row,headers:{...row.headers,'cache-control':'public, max-age=300'}}:row
+  ];
+  for(const mutate of changes)assert.equal((await verifyPublicHttpParity({previewUrl:preview,sha256,fetchImpl:mockFetch({mutate})})).ok,false);
+});
+test('provider failures and invalid manifest digests never grant deploy authorization',async()=>{
+  assert.equal((await verifyPublicHttpParity({previewUrl:preview,sha256:'bad',fetchImpl:mockFetch()})).ok,false);
+  assert.equal((await verifyPublicHttpParity({previewUrl:preview,sha256,fetchImpl:async()=>{throw Error('network unavailable')}})).ok,false);
+});
