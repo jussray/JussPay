@@ -7,9 +7,35 @@ const HEADERS = Object.freeze({
   'cache-control': 'public, max-age=300'
 });
 
+// A session probe returns only a role, never account, billing or merchant data.
+const sessionJson=(body,status=200,extra={})=>Response.json(body,{status,headers:{
+  'cache-control':'private, no-store','vary':'Authorization',
+  'x-content-type-options':'nosniff',...extra
+}});
+async function accountSession(request,env){
+  if(request.method!=='GET')return sessionJson({error:'method_not_allowed'},405,{allow:'GET'});
+  const authorization=request.headers.get('authorization');
+  if(!authorization?.startsWith('Bearer ')||authorization.length>8192||!authorization.slice(7).trim())return sessionJson({error:'authentication_required'},401);
+  if(!env.AUTH)return sessionJson({error:'authentication_unavailable'},503);
+  try{
+    const r=await env.AUTH.fetch(new Request('https://auth.internal/verify',{
+      method:'POST',headers:{authorization,'content-type':'application/json'},
+      body:JSON.stringify({audience:'jusspay'})
+    }));
+    if(!r.ok)return sessionJson({error:r.status>=500?'authentication_unavailable':'authentication_required'},r.status>=500?503:401);
+    const identity=await r.json();
+    if(typeof identity?.subject!=='string'||!identity.subject.length||identity.subject.length>200||identity.audience!=='jusspay'||!Number.isFinite(identity.expiresAt)||identity.expiresAt<=Date.now()/1000)return sessionJson({error:'authentication_required'},401);
+    // Only an operator-configured, issuer-qualified immutable subject can be founder.
+    const founder=typeof env.FOUNDER_SUBJECT==='string'&&env.FOUNDER_SUBJECT.length>0&&identity.subject===env.FOUNDER_SUBJECT;
+    if(founder&&identity.assurance!=='aal2')return sessionJson({error:'mfa_required'},403);
+    return sessionJson({authenticated:true,role:founder?'founder':'customer'});
+  }catch{return sessionJson({error:'authentication_unavailable'},503);}
+}
+
 export default {
   async fetch(request, env) {
     const path = new URL(request.url).pathname;
+    if (path === '/account/session') return accountSession(request, env);
     if (path !== '/' && path !== '/index.html')
       return new Response('Not Found', { status: 404, headers: { 'cache-control': 'no-store' } });
     if (request.method !== 'GET' && request.method !== 'HEAD')
