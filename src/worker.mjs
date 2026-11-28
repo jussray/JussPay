@@ -104,6 +104,13 @@ export async function boundedText(request,limit){
 async function routeUser(env,subject,path,body){return env.BILLING.get(env.BILLING.idFromName(`${env.STRIPE_LIVE==='true'?'live':'test'}:${subject}`)).fetch(new Request(`https://billing.internal${path}`,{method:'POST',body:JSON.stringify({...body,subject})}));}
 export default {async fetch(request,env){try{
   const url=new URL(request.url);
+  // Site bridge is deliberately sandbox-only, including when bound to the wrong worker.
+  if(url.pathname.startsWith('/site-sandbox/')){
+    if(env.STRIPE_LIVE!=='false')return json({error:'sandbox_only'},503);
+    const target=url.pathname.slice('/site-sandbox'.length);
+    if(!['/catalog','/entitlements','/checkout','/portal'].includes(target)||url.search)return json({error:'not_found'},404);
+    url.pathname=target;
+  }
   // A deploy receipt is independent of Stripe merchant/payment readiness.
   if(url.pathname==='/version'){
     if(request.method!=='GET')return json({error:'method_not_allowed'},405);
