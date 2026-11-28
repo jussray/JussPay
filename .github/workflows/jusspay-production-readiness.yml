@@ -1,0 +1,22 @@
+name: JussPay production readiness (read only)
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    environment: jusspay-release-review
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Run isolated readiness regression tests
+        run: node --test test/production-readiness*.test.mjs
+      - name: Audit Cloudflare bindings, routes and deployments (no writes)
+        env:
+          CF_ACCOUNT_ID: ${{ vars.CF_ACCOUNT_ID }}
+          CF_ZONE_ID: ${{ vars.CF_ZONE_ID }}
+          CF_READ_TOKEN: ${{ secrets.CF_READ_TOKEN }}
+        run: node scripts/production-readiness.mjs
