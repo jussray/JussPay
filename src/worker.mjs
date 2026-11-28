@@ -106,7 +106,7 @@ export default {async fetch(request,env){try{
   const url=new URL(request.url);
   // Site bridge is deliberately sandbox-only, including when bound to the wrong worker.
   if(url.pathname.startsWith('/site-sandbox/')){
-    if(env.STRIPE_LIVE!=='false')return json({error:'sandbox_only'},503);
+    if(env.STRIPE_LIVE!=='false'||! /^(?:sk|rk)_test_/.test(env.STRIPE_SECRET_KEY||''))return json({error:'sandbox_only'},503);
     const target=url.pathname.slice('/site-sandbox'.length);
     if(!['/catalog','/entitlements','/checkout','/portal'].includes(target)||url.search)return json({error:'not_found'},404);
     url.pathname=target;
