@@ -7,7 +7,7 @@
   "services": [
     {
       "binding": "AUTH",
-      "service": "jusspay-auth"
+      "service": "jusspay-site-auth-sandbox"
     }
   ],
   "durable_objects": {
