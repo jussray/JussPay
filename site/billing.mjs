@@ -2,7 +2,7 @@ const routes=Object.freeze({catalog:'GET',entitlements:'GET',checkout:'POST',por
 const reply=(body,status=200)=>Response.json(body,{status,headers:{'cache-control':'no-store','x-content-type-options':'nosniff','x-robots-tag':'noindex'}});
 const err=(error,status)=>reply({error},status);
 export function publicAuthConfig(env){
-  try{const u=new URL(env.SUPABASE_URL),key=env.SUPABASE_PUBLISHABLE_KEY;if(u.protocol!=='https:'||u.origin!==env.SUPABASE_URL||typeof key!=='string'||!/^sb_publishable_[A-Za-z0-9_-]+$/.test(key))return null;return {url:u.origin,key};}catch{return null;}
+  try{const u=new URL(env.SUPABASE_URL),key=env.SUPABASE_PUBLISHABLE_KEY;if(u.protocol!=='https:'||u.origin!==env.SUPABASE_URL||typeof key!=='string'||!/^sb_publishable_[A-Za-z0-9_-]+$/.test(key))return null;return {url:u.origin,key,...(env.SITE_BILLING_MODE==='sandbox'&&env.SITE_REGISTRATION_ENABLED==='true'?{registrationEnabled:true}:{})};}catch{return null;}
 }
 async function readBody(r){
   if(!/^application\/json(?:\s*;|$)/i.test(r.headers.get('content-type')||''))throw Error('invalid_body');

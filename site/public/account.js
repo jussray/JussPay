@@ -1,5 +1,5 @@
 const $=id=>document.getElementById(id);
-let cfg,token,epoch=0;
+let cfg,token,epoch=0,authBusy=false;
 const status=msg=>{$('status').textContent=msg;};
 async function call(name,{method='GET',body,authenticated=true}={}){
   const headers={accept:'application/json'};
@@ -42,13 +42,24 @@ async function loadAccount(){
   }
   $('auth').hidden=true;$('private').hidden=false;status('Verified account. Sandbox mode.');
 }
+function authControls(busy){authBusy=busy;$('signin').disabled=busy||!cfg;$('signup').disabled=busy||cfg?.registrationEnabled!==true;}
+$('register').addEventListener('submit',async e=>{
+  e.preventDefault();if(!cfg||cfg.registrationEnabled!==true||authBusy||token)return;
+  const form=e.currentTarget;authControls(true);
+  try{
+    const r=await fetch(cfg.url+'/auth/v1/signup',{method:'POST',headers:{apikey:cfg.key,'content-type':'application/json'},body:JSON.stringify({email:form.elements.email.value,password:form.elements.password.value}),credentials:'omit',redirect:'error',cache:'no-store'});
+    if(!r.ok)throw Error();const data=await r.json();
+    if(data?.access_token||data?.refresh_token||data?.session){cfg.registrationEnabled=false;$('register-panel').hidden=true;status('Registration unavailable: email confirmation configuration must be reviewed.');return;}
+    status('If eligible, check your email to confirm your account before signing in.');
+  }catch{status('Registration unavailable. Try again later.');}finally{form.elements.password.value='';authControls(false);}
+});
 $('login').addEventListener('submit',async e=>{
-  e.preventDefault();if(!cfg)return;const form=e.currentTarget,button=$('signin');button.disabled=true;clearSession();const current=epoch;
+  e.preventDefault();if(!cfg||authBusy)return;const form=e.currentTarget;authControls(true);clearSession();const current=epoch;
   try{const r=await fetch(cfg.url+'/auth/v1/token?grant_type=password',{method:'POST',headers:{apikey:cfg.key,'content-type':'application/json'},body:JSON.stringify({email:form.elements.email.value,password:form.elements.password.value}),credentials:'omit',redirect:'error',cache:'no-store'});
     const data=await r.json();if(!r.ok||typeof data.access_token!=='string')throw Error('Sign-in failed. Confirm your email and try again.');
     if(epoch!==current)return;token=data.access_token;await loadAccount();
-  }catch(e){clearSession();status(e.message||'Sign-in failed.');}finally{form.elements.password.value='';button.disabled=false;}
+  }catch(e){clearSession();status(e.message||'Sign-in failed.');}finally{form.elements.password.value='';authControls(false);}
 });
 $('logout').addEventListener('click',()=>{clearSession();status('Signed out.');});
 $('portal').addEventListener('click',async()=>{const current=epoch;try{const result=await call('portal',{method:'POST',body:{}});if(epoch===current&&token)redirectProvider(result.url,'billing.stripe.com');}catch(e){status(e.message);}});
-call('config',{authenticated:false}).then(c=>{cfg=c;$('signin').disabled=false;status('Sign in to continue.');}).catch(()=>status('Sandbox billing is not configured.'));
+call('config',{authenticated:false}).then(c=>{cfg=c;$('register-panel').hidden=c.registrationEnabled!==true;authControls(false);status('Sign in to continue.');}).catch(()=>status('Sandbox billing is not configured.'));

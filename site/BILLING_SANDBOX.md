@@ -19,3 +19,7 @@ This branch connects the public site's account UI to a dedicated, test-mode bill
 6. Verify no production configuration, secrets or data changed.
 
 The browser intentionally keeps its access token in memory only; signing in again after a provider redirect is required. This is an incremental account surface, not a marketplace or production release. Existing root and public site configuration stay unchanged.
+
+## Optional registration (sandbox only)
+
+The registration form is hidden unless the sandbox site's environment explicitly opts in with `SITE_REGISTRATION_ENABLED=true`. This is a UI rollout flag, not a Supabase authorization control. Before any authorized sandbox rollout, verify provider email confirmation, redirect allowlist, signup restrictions/rate limits and the separate sandbox identity project. Never use production identity or payment settings for this test. Registration does not establish a browser session; a provider response containing a session or access token disables the form for that page load. Existing server-side identity checks remain authoritative. No deployment configuration is enabled by this change.
