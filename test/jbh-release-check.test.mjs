@@ -1,0 +1,11 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { checkRelease } from '../scripts/check-jbh-release.mjs';
+const sha='a'.repeat(40);
+const p=(name,text)=>({name,type:'plain_text',text});
+const s=name=>({name,type:'secret_text',text:'DO_NOT_REPORT'});
+const core=[p('RELEASE_SHA',sha),p('JBH_ORDERS_ENABLED','true'),p('JBH_STRIPE_LIVE','true'),p('JBH_LIVE_CHARGES_APPROVED','true'),p('JBH_PERSISTENT_PRICES_ENABLED','true'),...['JBH_CATALOG','JBH_STRIPE_PRICE_MAP','JBH_VENDOR_SALES_AUTHORITY','JBH_STRIPE_WEBHOOK_SECRET'].map(s)];
+const store=[p('JBH_COMMERCE_PROVIDER','jusspay'),p('JBH_JUSSPAY_LIVE_ENABLED','true'),s('JBH_JUSSPAY_VARIANT_SKUS')];
+test('complete configuration is not provider proof',()=>{const r=checkRelease(core,store,sha);assert.equal(r.configurationComplete,true);assert.equal(r.providerVerified,false);assert.ok(!JSON.stringify(r).includes('DO_NOT_REPORT'));});
+test('disabled approval and missing supplier mapping fail closed',()=>{const r=checkRelease(core.filter(b=>b.name!=='JBH_VENDOR_SALES_AUTHORITY').map(b=>b.name==='JBH_LIVE_CHARGES_APPROVED'?p(b.name,'false'):b),store,sha);assert.equal(r.configurationComplete,false);assert.equal(r.checks.chargeApproval,false);assert.equal(r.checks.vendorAuthorityBinding,false);});
+test('release mismatch and duplicate bindings fail closed',()=>{assert.equal(checkRelease(core,store,'b'.repeat(40)).checks.releaseMatches,false);assert.equal(checkRelease([...core,core[0]],store,sha).checks.releaseMatches,false);});
