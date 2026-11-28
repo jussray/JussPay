@@ -437,6 +437,16 @@ test('sandbox checkout fails closed until the private receipt contract is config
   const response=await worker.fetch(post('/jbh/checkout',{items:[{sku:'JBH-BS-14',quantity:1}]},{...sf,'x-jbh-checkout-mode':'sandbox'}),configured.env);
   assert.equal(response.status,200);
   assert.equal(configured.calls.some(call=>call.path==='checkout/sessions'),true);
+  const orderId=(await response.json()).orderId;
+  const sessionId=[...configured.sessions.keys()].at(-1);
+  const paid=await worker.fetch(await signed(completed('evt_sandbox_private_receipt',sessionId,{payment_status:'paid'})),configured.env);
+  assert.deepEqual(await paid.json(),{received:true});
+  assert.equal(delivered.length,1);
+  assert.equal(new URL(delivered[0].url).pathname,'/internal/jusspay/sandbox/paid-receipt');
+  const payload=await delivered[0].json();
+  assert.equal(payload.orderId,orderId);
+  assert.equal(payload.state,'awaiting_owner_dispatch');
+  assert.equal(delivered[0].headers.get('x-jbh-jusspay-signature').length,64);
 });
 
 test('refund hold blocks replay delivery of a pending private receipt',async()=>{
