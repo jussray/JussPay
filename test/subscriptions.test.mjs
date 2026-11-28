@@ -235,3 +235,25 @@ test('malformed plan name and oversized payload fail closed rather than inheriti
   const huge=await worker.fetch(request('/subscriptions/orders','POST',{plan:'one',note:'x'.repeat(3000)}),e);
   assert.equal(huge.status,413);
 });
+
+test('business tier plans are catalogued at business prices but refuse purchase until published',async()=>{
+  assert.equal(TEST_PLANS.one_business.amount,999);
+  assert.equal(TEST_PLANS.two_business.amount,2900);
+  assert.equal(TEST_PLANS.one_business.price_id,null);
+  assert.equal(TEST_PLANS.two_business.price_id,null);
+  assert.equal(TEST_PLANS.one_business.published,false);
+  assert.equal(TEST_PLANS.two_business.published,false);
+  const h=combinedEnv({subject:'customer_1'}),e=h.env;
+  for(const plan of ['one_business','two_business']){
+    const refused=await worker.fetch(request('/subscriptions/orders','POST',{plan}),e);
+    assert.equal(refused.status,503);
+    assert.equal((await refused.json()).error,'plan_not_published');
+    const ent=await (await worker.fetch(request('/subscriptions/entitlement?plan='+plan,'GET'),e)).json();
+    assert.equal(ent.billing_active,false);
+  }
+  assert.equal((await h.billing.orderStore().listOrders()).length,0);
+  const seeded=await subsEnv('one_business');
+  const checkout=await worker.fetch(request('/subscriptions/checkout','POST',{plan:'one_business',purchase_id:'purchase_123'}),seeded.env);
+  assert.equal(checkout.status,503);
+  assert.equal((await checkout.json()).error,'plan_not_published');
+});
