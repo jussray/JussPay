@@ -29,8 +29,11 @@ test('fails closed on stale manifest, different service, worker name or missing 
   ];
   for(const input of samples) assert.equal(verifyPublicRelease(input).ok,false);
 });
-test('actual checked-in empty source MUST block an unsafe public deploy',()=>{
+test('actual checked-in immersive HTML matches the observed production digest',()=>{
   const checked=verifyPublicReleaseFiles();
-  assert.equal(checked.ok,false);
-  assert.match(checked.reason,/source_(empty|hash_mismatch)/);
+  assert.deepEqual(checked,{ok:true,reason:null});
+});
+test('missing site sources prevent an unsafe deployment',()=>{
+  const checked=verifyPublicReleaseFiles(new URL('file:///nonexistent-jusspay-build/'));
+  assert.deepEqual(checked,{ok:false,reason:'source_files_unavailable'});
 });
