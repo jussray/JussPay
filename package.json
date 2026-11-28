@@ -5,10 +5,10 @@
   "name": "jusspay",
   "private": true,
   "scripts": {
-    "check": "node --check src/worker.mjs && node --check src/auth-supabase.mjs && node --check src/subscriptions.mjs && node --check src/jbh-orders.mjs && node --check src/jbh-vendor-adapters.mjs && node --check test/jbh-orders.test.mjs && node --check test/auth.test.mjs && node --check test/security.test.mjs && node --check test/subscriptions.test.mjs && node --check test/orders.test.mjs && node --check monetization/src/worker.mjs && node --check scripts/stamp-release.mjs && node --check src/auth-google.mjs && node --check test/auth-google.test.mjs && node --check test/intro-offer.test.mjs && node --check site/worker.mjs && node --check site/test/worker.test.mjs && node --check scripts/verify-public-release.mjs && node scripts/verify-public-release.mjs",
+    "check": "node --check src/worker.mjs && node --check src/auth-supabase.mjs && node --check src/subscriptions.mjs && node --check src/jbh-orders.mjs && node --check src/jbh-vendor-adapters.mjs && node --check test/jbh-orders.test.mjs && node --check test/auth.test.mjs && node --check test/security.test.mjs && node --check test/subscriptions.test.mjs && node --check test/orders.test.mjs && node --check monetization/src/worker.mjs && node --check scripts/stamp-release.mjs && node --check src/auth-google.mjs && node --check test/auth-google.test.mjs && node --check test/intro-offer.test.mjs && node --check site/worker.mjs && node --check site/test/worker.test.mjs && node --check scripts/verify-public-release.mjs && node scripts/verify-public-release.mjs && node --check scripts/verify-public-http-parity.mjs",
     "test": "node --test test/*.test.mjs monetization/test/*.test.mjs site/test/*.test.mjs",
     "stamp:release": "node scripts/stamp-release.mjs",
-    "site:deploy:safe": "node scripts/verify-public-release.mjs && npx --no-install wrangler deploy --config site/wrangler.jsonc"
+    "site:deploy:safe": "node scripts/verify-public-release.mjs && node scripts/verify-public-http-parity.mjs && npx --no-install wrangler deploy --config site/wrangler.jsonc"
   },
   "type": "module"
 }
