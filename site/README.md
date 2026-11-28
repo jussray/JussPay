@@ -22,10 +22,18 @@ subsequently deployed at 100%:
 - Cloudflare retains historical versions according to its retention policies; do not
   assume this rollback version will remain available indefinitely.
 
-Cloudflare-side source and the repository **remain different**; reconcile the
-actual immersive HTML into a reviewed, reproducible repo build before the next
-public Worker deployment. An authenticated account-session endpoint is not a
-founder dashboard or payment entitlement check.
+The **HTML content matches** the existing checked-in `site/public/index.html`
+asset: 2,979,373 UTF-8 bytes, SHA-256
+`a9ee02d4b8caed7673ae3702559880e1a2093691795e6936a6752f8e6779bff7`.
+An earlier GitHub connector read returned an empty `content` field for this large
+file; the Git blob read and CI hash test confirmed that the file itself is not
+empty. The **Worker packaging and serving behavior** still differ: production
+embeds the HTML in one script, while the repository uses `ASSETS` and distinct
+response-header defaults. A matching source hash alone does not establish
+functional parity. Run the release fingerprint guard, review the route/header
+differences and stage/smoke-test the assets Worker before replacing production.
+An authenticated account-session endpoint is not a founder dashboard or
+payment entitlement check.
 
 This directory contains the user-approved emerald-and-gold immersive HTML design. Its founder dashboard and all amounts are **sample preview data**. The public Worker does not access Stripe, initiate purchases, store user sessions, authenticate a customer, or proxy private APIs.
 
