@@ -1,0 +1,26 @@
+name: JBH read-only release verification
+on:
+  workflow_dispatch:
+    inputs:
+      release_sha:
+        description: Expected deployed JussPay commit SHA
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    environment: jbh-release-review
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test test/jbh-release-check.test.mjs
+      - run: node scripts/check-jbh-release.mjs
+        env:
+          CF_ACCOUNT_ID: ${{ vars.CF_ACCOUNT_ID }}
+          CF_STOREFRONT_WORKER: jussbeautifulhair-site
+          CF_READ_TOKEN: ${{ secrets.CF_READ_TOKEN }}
+          EXPECTED_RELEASE_SHA: ${{ inputs.release_sha }}
