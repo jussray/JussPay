@@ -38,3 +38,4 @@ test('storefront requires credential, approved offer, commerce mode and JussPay 
   }
   assert.equal(checkRelease(core,store,sha,receiver).storefrontModeVerified,false);
 });
+test('production service bindings reject preview or missing environment',()=>{for(const [rows,field,name,index] of [[core,'privateWorkerBinding','JBH_PRIVATE_WORKER',0],[store,'storefrontServiceBinding','JBH_JUSSPAY',1],[receiver,'privateReceiverServiceBinding','JUSSPAY',3]]){for(const environment of ['preview',undefined]){const args=[core,store,sha,receiver];args[index]=rows.map(b=>b.name===name?{...b,environment}:b);const r=checkRelease(...args);assert.equal(r.checks[field],false,name);assert.equal(r.configurationComplete,false,name);}}});
