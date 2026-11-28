@@ -1,0 +1,91 @@
+// Read-only production control-plane checks. Never enable live payments from this report.
+const REQUIRED_API_PATHS=['health*','webhook*','portal*','entitlements*','jbh/*','subscriptions/*','truthweaver/*','orders/*','version*','catalog*','checkout*'];
+const has=(list,name,type,value)=>Array.isArray(list)&&list.filter(b=>b?.name===name).length===1&&list.some(b=>b.name===name&&b.type===type&&(value===undefined||(type==='plain_text'?b.text===value:b.service===value)));
+const flag=(list,name,value='true')=>has(list,name,'plain_text',value);
+const cred=(list,name)=>has(list,name,'secret_text');
+const svc=(list,name,target)=>has(list,name,'service',target);
+const recurringApproved=list=>{
+  if(!Array.isArray(list))return false;
+  const b=list.filter(x=>x?.name==='APPROVED_PLANS');
+  if(b.length!==1||b[0].type!=='plain_text')return false;
+  try{const o=JSON.parse(b[0].text);return o&&typeof o==='object'&&!Array.isArray(o)&&Object.values(o).length>0&&Object.values(o).every(p=>p?.approved===true);}catch{return false;}
+};
+export function auditJussPayProduction(input={}){
+  const {core=[],site=[],auth=[],receiver=[],storefront=[],routes=[],deployed={}}=input;
+  const checks={};
+  const add=(id,pass)=>{checks[id]=Boolean(pass);};
+  add('public_worker_deployed',deployed['jusspay-public']===true);
+  add('payment_worker_deployed',deployed.jusspay===true);
+  add('auth_worker_deployed',deployed['jusspay-auth']===true);
+  add('private_receiver_deployed',deployed['jbh-private-payment-control']===true);
+  add('storefront_worker_deployed',deployed['jussbeautifulhair-site']===true);
+  const matches=(pattern,script)=>Array.isArray(routes)&&routes.filter(r=>r?.pattern===pattern).length===1&&routes.some(r=>r.pattern===pattern&&r.script===script);
+  add('public_route_misconfigured',matches('jusspay.jussco.company/*','jusspay-public'));
+  for(const path of REQUIRED_API_PATHS)add('api_route_'+path.replace(/[^a-z0-9]+/g,'_').replace(/_$/,'')+'_misconfigured',matches('jusspay.jussco.company/'+path,'jusspay'));
+  add('core_auth_service_missing',svc(core,'AUTH','jusspay-auth'));
+  add('core_billing_store_missing',has(core,'BILLING','durable_object_namespace'));
+  add('beauty_order_store_missing',has(core,'JBH_ORDERS','durable_object_namespace'));
+  add('private_receiver_service_missing',svc(core,'JBH_PRIVATE_WORKER','jbh-private-payment-control'));
+  add('release_sha_missing',Array.isArray(core)&&core.some(b=>b?.name==='RELEASE_SHA'&&b.type==='plain_text'&&/^[a-f0-9]{40}$/i.test(b.text||'')));
+  add('site_auth_service_missing',svc(site,'AUTH','jusspay-auth'));
+  add('auth_provider_binding_missing',(has(auth,'PROMPTOS_GOOGLE_CLIENT_ID','plain_text')&&auth.some(b=>b.name==='PROMPTOS_GOOGLE_CLIENT_ID'&&b.text?.length>0))||(has(auth,'SUPABASE_URL','plain_text')&&cred(auth,'SUPABASE_API_KEY')));
+  add('subscription_mode_disabled',flag(core,'STRIPE_LIVE'));
+  add('subscription_checkout_disabled',flag(core,'PAYMENTS_ENABLED'));
+  add('subscription_catalog_empty',recurringApproved(core));
+  add('subscription_refund_policy_missing',flag(core,'APPROVED_REFUND_POLICY','account_hold'));
+  add('subscription_app_origin_missing',flag(core,'APP_ORIGIN','https://jusspay.jussco.company'));
+  add('subscription_stripe_key_missing',cred(core,'STRIPE_SECRET_KEY'));
+  add('subscription_webhook_key_missing',cred(core,'STRIPE_WEBHOOK_SECRET'));
+  add('subscription_api_version_missing',cred(core,'STRIPE_API_VERSION')||has(core,'STRIPE_API_VERSION','plain_text'));
+  add('beauty_orders_disabled',flag(core,'JBH_ORDERS_ENABLED'));
+  add('beauty_mode_disabled',flag(core,'JBH_STRIPE_LIVE'));
+  add('beauty_charge_approval_off',flag(core,'JBH_LIVE_CHARGES_APPROVED'));
+  add('beauty_catalog_missing',cred(core,'JBH_CATALOG'));
+  add('beauty_shipping_missing',cred(core,'JBH_SHIPPING'));
+  add('beauty_authority_missing',cred(core,'JBH_VENDOR_SALES_AUTHORITY'));
+  add('beauty_owner_access_missing',cred(core,'JBH_OWNER_KEY'));
+  add('beauty_storefront_key_missing',cred(core,'JBH_STOREFRONT_KEY'));
+  add('beauty_stripe_key_missing',cred(core,'JBH_STRIPE_SECRET_KEY'));
+  add('beauty_webhook_key_missing',cred(core,'JBH_STRIPE_WEBHOOK_SECRET'));
+  add('beauty_api_version_missing',cred(core,'JBH_STRIPE_API_VERSION'));
+  add('beauty_persistent_prices_off',flag(core,'JBH_PERSISTENT_PRICES_ENABLED'));
+  add('beauty_price_map_missing',cred(core,'JBH_STRIPE_PRICE_MAP'));
+  add('beauty_private_receipts_off',flag(core,'JBH_PRIVATE_LIVE_RECEIPTS_ENABLED'));
+  add('beauty_private_receipt_key_missing',cred(core,'JBH_PRIVATE_LIVE_RECEIPT_SECRET'));
+  add('private_receiver_disabled',flag(receiver,'JBH_JUSSPAY_LIVE_RECEIPTS_ENABLED'));
+  add('private_receiver_key_missing',cred(receiver,'JBH_JUSSPAY_LIVE_RECEIPT_SECRET'));
+  add('private_receiver_database_unconfigured',cred(receiver,'DATABASE_URL'));
+  add('private_receiver_return_service_missing',svc(receiver,'JUSSPAY','jusspay'));
+  add('storefront_provider_mismatch',flag(storefront,'JBH_COMMERCE_PROVIDER','jusspay'));
+  add('storefront_live_off',flag(storefront,'JBH_JUSSPAY_LIVE_ENABLED'));
+  add('storefront_service_missing',svc(storefront,'JBH_JUSSPAY','jusspay'));
+  add('storefront_variant_skus_missing',cred(storefront,'JBH_JUSSPAY_VARIANT_SKUS'));
+  add('storefront_credential_missing',cred(storefront,'JBH_JUSSPAY_STOREFRONT_KEY'));
+  add('storefront_approved_offers_missing',cred(storefront,'JBH_STRIPE_APPROVED_OFFERS'));
+  add('storefront_commerce_mode_missing',cred(storefront,'JBH_STRIPE_COMMERCE_MODE'));
+  const blockers=Object.entries(checks).filter(([,ok])=>!ok).map(([id])=>id);
+  const subscriptionConfigurationReady=!Object.entries(checks).some(([id,ok])=>!ok&&(id.startsWith('subscription_')||['core_auth_service_missing','core_billing_store_missing','auth_provider_binding_missing','site_auth_service_missing'].includes(id)));
+  const beautyConfigurationReady=!Object.entries(checks).some(([id,ok])=>!ok&&(/^(beauty_|private_receiver_|storefront_)/.test(id)));
+  return {schema:'jusspay/production-readiness@v1',readOnly:true,configurationReady:blockers.length===0,subscriptionConfigurationReady,beautyConfigurationReady,checks,blockers,billingStatusVerified:false,providerVerified:false,customerCheckoutVerified:false,supplierHandoffVerified:false,liveChargingVerified:false};
+}
+export async function fetchJussPayProduction({accountId,zoneId,token,fetchImpl=fetch}){
+  if(!/^[a-f0-9]{32}$/i.test(accountId||'')||!/^[a-f0-9]{32}$/i.test(zoneId||'')||!token)throw Error('Missing read-only Cloudflare credentials and IDs');
+  async function get(path){const r=await fetchImpl('https://api.cloudflare.com/client/v4'+path,{headers:{authorization:'Bearer '+token},redirect:'error',signal:AbortSignal.timeout(15000)});if(!r.ok)throw Error('Cloudflare read returned HTTP '+r.status);const j=await r.json();if(j.success!==true)throw Error('Cloudflare read rejected');return j.result;}
+  const base='/accounts/'+accountId+'/workers/scripts/';
+  const names={core:'jusspay',site:'jusspay-public',auth:'jusspay-auth',receiver:'jbh-private-payment-control',storefront:'jussbeautifulhair-site'};
+  const state={deployed:{}};
+  const workerResults=await Promise.all(Object.entries(names).map(async ([key,name])=>{
+    try{const [settings,deployments]=await Promise.all([get(base+name+'/settings'),get(base+name+'/deployments?per_page=1')]);
+      const present=Array.isArray(deployments?.deployments)&&deployments.deployments.length>0;
+      return {key,name,bindings:settings?.bindings||[],present};
+    }catch{return {key,name,bindings:[],present:false};}
+  }));
+  for(const r of workerResults){state[r.key]=r.bindings;state.deployed[r.name]=r.present;}
+  try{state.routes=await get('/zones/'+zoneId+'/workers/routes');}catch{state.routes=[];}
+  return auditJussPayProduction(state);
+}
+if(process.argv[1] && import.meta.url === new URL('file://'+process.argv[1]).href){
+  fetchJussPayProduction({accountId:process.env.CF_ACCOUNT_ID,zoneId:process.env.CF_ZONE_ID,token:process.env.CF_READ_TOKEN})
+    .then(report=>{console.log(JSON.stringify(report,null,2));if(!report.configurationReady)process.exitCode=1;})
+    .catch(()=>{console.error('Read-only production verification failed; no settings changed.');process.exitCode=1;});
+}
