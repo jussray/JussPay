@@ -89,6 +89,13 @@ function persistentPriceMap(env,catalog){
   return map;
 }
 
+const validTaxCode=code=>typeof code==='string'&&/^txcd_[0-9]{8}$/.test(code);
+function automaticTaxEnabled(env){
+  const value=env.JBH_AUTOMATIC_TAX_ENABLED;
+  if(value===undefined||value==='false')return false;
+  if(value!=='true')fail(503,'jbh_tax_configuration_invalid');
+  return true;
+}
 async function verifyPersistentPrices(env,items){
   for(const x of items){
     if(!x.stripePriceId)continue;
@@ -99,11 +106,18 @@ async function verifyPersistentPrices(env,items){
       p.type!=='one_time'||p.billing_scheme!=='per_unit'||p.currency!=='usd'||p.unit_amount!==x.unitAmount||
       p.lookup_key!==x.sku||p.metadata?.jbh_sku!==x.sku||(p.metadata?.sku&&p.metadata.sku!==x.sku)||
       p.custom_unit_amount||p.transform_quantity)fail(503,'jbh_stripe_price_unverified');
+    if(x.taxCode){
+      if(p.tax_behavior!=='inclusive')fail(503,'jbh_tax_configuration_mismatch');
+      let product;try{product=await jbhStripe(env,'products/'+encodeURIComponent(x.stripeProductId));}catch{fail(503,'jbh_tax_configuration_mismatch');}
+      if(product?.id!==x.stripeProductId||product.active!==true||product.livemode!==jbhLive(env)||product.tax_code!==x.taxCode)fail(503,'jbh_tax_configuration_mismatch');
+    }
   }
 }
 
 export function priceOrder(env,input){
   const catalog=jbhCatalog(env),ship=jbhShipping(env);
+  const automaticTax=automaticTaxEnabled(env);
+  if(automaticTax&&!validTaxCode(ship.taxCode))fail(503,'jbh_tax_configuration_invalid');
   const priceMap=persistentPriceMap(env,catalog);
   const lines=input?.items;
   if(!Array.isArray(lines)||!lines.length||lines.length>MAX_LINES)fail(400,'invalid_items');
@@ -117,20 +131,24 @@ export function priceOrder(env,input){
   }
   const items=[...merged].map(([sku,quantity])=>{
     if(quantity>MAX_QTY)fail(400,'invalid_items');
-    const p=catalog[sku],binding=priceMap?.[sku];return {sku,name:p.name,vendor:p.vendor,unitAmount:p.unitAmount,quantity,
-      ...(binding?{stripePriceId:binding.priceId,stripeProductId:binding.productId}:{})};
+    const p=catalog[sku],binding=priceMap?.[sku];
+    if(automaticTax&&!validTaxCode(p.taxCode))fail(503,'jbh_tax_configuration_invalid');
+    return {sku,name:p.name,vendor:p.vendor,unitAmount:p.unitAmount,quantity,
+      ...(automaticTax?{taxCode:p.taxCode}:{}),...(binding?{stripePriceId:binding.priceId,stripeProductId:binding.productId}:{})};
   });
   const subtotal=items.reduce((n,x)=>n+x.unitAmount*x.quantity,0);
   const speed=input.shipping==='express'?'express':'standard';
   const shipping=speed==='express'?ship.express:(ship.freeStandardOver!==null&&subtotal>=ship.freeStandardOver?0:ship.standard);
-  return {items,subtotal,shipping,shippingSpeed:speed,total:subtotal+shipping,currency:'usd'};
+  return {items,subtotal,shipping,shippingSpeed:speed,total:subtotal+shipping,currency:'usd',...(automaticTax?{taxPolicy:'inclusive_v1',shippingTaxCode:ship.taxCode}:{})};
 }
 
 // The provider's own session is the only payment truth: every load-bearing field must match.
 export function reconcileSession(session,order,live=false){
   return session?.id===order.sessionId&&session.client_reference_id===order.id&&session.metadata?.jbh_order_id===order.id
     &&session.mode==='payment'&&session.livemode===live&&session.currency===order.currency
-    &&session.amount_subtotal===order.subtotal&&session.amount_total===order.total&&session.total_details?.amount_shipping===order.shipping;
+    &&session.amount_subtotal===order.subtotal&&session.amount_total===order.total&&session.total_details?.amount_shipping===order.shipping
+    &&(!order.taxPolicy||(order.taxPolicy==='inclusive_v1'&&session.automatic_tax?.enabled===true&&
+      (session.payment_status!=='paid'||(session.automatic_tax.status==='complete'&&Number.isSafeInteger(session.total_details?.amount_tax)&&session.total_details.amount_tax>=0&&session.total_details.amount_tax<=order.total))));
 }
 
 function publicOrder(o){return {id:o.id,status:o.status,currency:o.currency,subtotal:o.subtotal,shipping:o.shipping,total:o.total,items:o.items.map(({sku,name,quantity})=>({sku,name,quantity}))};}
@@ -410,7 +428,7 @@ export class JbhOrderBook{
     const env=this.env,storage=this.state.storage;
     requireCheckoutMode(env,expectedMode);
     if(jbhLive(env)&&env.JBH_LIVE_CHARGES_APPROVED!=='true')fail(503,'jbh_live_not_approved');
-    const fingerprint=await digest(JSON.stringify([priced.items.map(x=>[x.sku,x.quantity,x.unitAmount,...(x.stripePriceId?[x.stripePriceId,x.stripeProductId]:[])]),priced.shipping,priced.total]));
+    const fingerprint=await digest(JSON.stringify([priced.items.map(x=>[x.sku,x.quantity,x.unitAmount,...(x.stripePriceId?[x.stripePriceId,x.stripeProductId]:[])]),priced.shipping,priced.total,...(priced.taxPolicy?[priced.taxPolicy,priced.shippingTaxCode,priced.items.map(x=>x.taxCode)]:[])]));
     let id=await storage.get(`request:${requestId}`);
     let order=id?await storage.get(`order:${id}`):null;
     if(order){
@@ -433,6 +451,11 @@ export class JbhOrderBook{
       'shipping_options[0][shipping_rate_data][display_name]':order.shippingSpeed==='express'?'Express':'Standard',
       'shipping_options[0][shipping_rate_data][fixed_amount][amount]':String(order.shipping),
       'shipping_options[0][shipping_rate_data][fixed_amount][currency]':'usd'};
+    if(order.taxPolicy==='inclusive_v1'){
+      form['automatic_tax[enabled]']='true';
+      form['shipping_options[0][shipping_rate_data][tax_behavior]']='inclusive';
+      form['shipping_options[0][shipping_rate_data][tax_code]']=order.shippingTaxCode;
+    }
     order.items.forEach((x,i)=>{
       form[`line_items[${i}][quantity]`]=String(x.quantity);
       if(x.stripePriceId){
@@ -442,6 +465,10 @@ export class JbhOrderBook{
         form[`line_items[${i}][price_data][unit_amount]`]=String(x.unitAmount);
         form[`line_items[${i}][price_data][product_data][name]`]=x.name;
         form[`line_items[${i}][price_data][product_data][metadata][jbh_sku]`]=x.sku;
+        if(order.taxPolicy==='inclusive_v1'){
+          form[`line_items[${i}][price_data][tax_behavior]`]='inclusive';
+          form[`line_items[${i}][price_data][product_data][tax_code]`]=x.taxCode;
+        }
       }
     });
     // Recheck configuration and merchant inside the order book immediately before the charge-capable request.
@@ -450,6 +477,7 @@ export class JbhOrderBook{
     await verifyPersistentPrices(env,order.items);
     const s=await jbhStripe(env,'checkout/sessions','POST',form,`jbh-checkout-${id}`);
     if(!new RegExp(`^cs_${jbhLive(env)?'live':'test'}_`).test(s.id||'')||s.livemode!==jbhLive(env)||typeof s.url!=='string')fail(502,'stripe_unavailable');
+    if(order.taxPolicy==='inclusive_v1'&&(s.automatic_tax?.enabled!==true||!['complete','requires_location_inputs'].includes(s.automatic_tax.status)))fail(502,'jbh_tax_configuration_mismatch');
     await storage.put(`order:${id}`,{...order,sessionId:s.id,sessionUrl:s.url});
     await storage.put(`session:${s.id}`,id);
     return json({orderId:id,url:s.url});
