@@ -4,8 +4,25 @@ import {handleTruthWeaverProof} from './truthweaver-proof.mjs';
 import {handleTruthWeaverSandboxCheckout} from './truthweaver-sandbox-checkout.mjs';
 export {validatePurchase,JbhOrderBook};
 const ACCOUNT = 'acct_1U4xNyRs4gw4sfJH';
-export const PRODUCTS = Object.freeze({promptos:'PromptOS',chief:'Chief',thinktank:'Think Tank',sol:'SolContinuity',fcr:'Founder Control Room'});
+export const PRODUCTS = Object.freeze({promptos:'PromptOS',chief:'Chief',thinktank:'Think Tank',sol:'SolContinuity',fcr:'Founder Control Room',protect_one:'Juss Protect Me — Model One',protect_two:'Juss Protect Me 2 — Model Two',protect_one_business:'Juss Protect Me — Model One (Business)',protect_two_business:'Juss Protect Me 2 — Model Two (Business)'});
 export const PRODUCT_IDS=Object.freeze({promptos:'prod_VZSVPKfsqwNYrQ',chief:'prod_VZSVv3oRoIAd8k',thinktank:'prod_VZSV48t06PDhP6',sol:'prod_VZSVrCa3mDPDtl',fcr:'prod_VZSVoNjmYqE90K'});
+// Protect live plans, prepared for the Juss & Co merchant account (ACCOUNT
+// above) by the founder pricing decision of 2026-11-28: everyday
+// (protect_one / protect_two) and business (protect_one_business /
+// protect_two_business) tiers, mirroring the TEST_PLANS amounts in
+// src/subscriptions.mjs. Preparation only, and fail-closed: no live Stripe
+// products or prices exist for these keys yet, so they deliberately have no
+// PRODUCT_IDS entry and no APPROVED_PLANS entry; /catalog lists them
+// unavailable and /checkout refuses them with product_not_available. The
+// gated publish step creates the live products/prices under ACCOUNT, records
+// the product IDs in PRODUCT_IDS and catalog-receipt.json, and only then adds
+// APPROVED_PLANS entries carrying exactly these amounts.
+export const PROTECT_LIVE_PLANS=Object.freeze({
+  protect_one:Object.freeze({unitAmount:499,currency:'usd',interval:'month'}),
+  protect_two:Object.freeze({unitAmount:1900,currency:'usd',interval:'month'}),
+  protect_one_business:Object.freeze({unitAmount:999,currency:'usd',interval:'month'}),
+  protect_two_business:Object.freeze({unitAmount:2900,currency:'usd',interval:'month'})
+});
 export function stripeConfiguration(env){
   if(env.STRIPE_LIVE==='true')return {accountId:ACCOUNT,products:PRODUCT_IDS};
   let config;try{config=JSON.parse(env.TEST_STRIPE_CONFIG||'null');}catch{fail(503,'sandbox_mapping_required');}

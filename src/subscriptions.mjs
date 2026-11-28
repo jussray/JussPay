@@ -19,11 +19,23 @@
 //
 // Test-only recurring membership contract shared by Protect Me Model One and Model Two.
 // No live Stripe key, anonymous checkout, public entitlement, or customer credentials.
+//
+// Two customer-type tiers per model (founder decision, 2026-11-28): "everyday"
+// (one / two - the original plans; their Stripe test prices already exist) and
+// "business" (one_business / two_business - same products, business prices).
+// The tier is pricing only; it carries no feature or entitlement difference.
+// Business Stripe prices do not exist yet, so the business plans are
+// unpublished: price_id is null and published is false, and every purchase
+// path below refuses them (plan_not_published) until a later gated step
+// creates the real Stripe prices and publishes them here. No price ID is
+// ever invented or guessed.
 export const TEST_PLANS=Object.freeze({
   one:Object.freeze({id:"one",product_id:"protect-model-one",merchant_id:"jussco",stripe_product_id:"prod_VZRcwIn9d0aHqX",price_id:"price_1UYIjBRs4gw4sfJHThjLPcpS",amount:499,currency:"usd",origin:"https://protect.jussco.company"}),
-  two:Object.freeze({id:"two",product_id:"protect-model-two",merchant_id:"jussco",stripe_product_id:"prod_VZRc42RZZVrCS9",price_id:"price_1UYIjDRs4gw4sfJHm94eRNsJ",amount:1900,currency:"usd",origin:"https://protect2.jussco.company"})
+  two:Object.freeze({id:"two",product_id:"protect-model-two",merchant_id:"jussco",stripe_product_id:"prod_VZRc42RZZVrCS9",price_id:"price_1UYIjDRs4gw4sfJHm94eRNsJ",amount:1900,currency:"usd",origin:"https://protect2.jussco.company"}),
+  one_business:Object.freeze({id:"one_business",product_id:"protect-model-one",merchant_id:"jussco",stripe_product_id:"prod_VZRcwIn9d0aHqX",price_id:null,amount:999,currency:"usd",origin:"https://protect.jussco.company",tier:"business",published:false}),
+  two_business:Object.freeze({id:"two_business",product_id:"protect-model-two",merchant_id:"jussco",stripe_product_id:"prod_VZRc42RZZVrCS9",price_id:null,amount:2900,currency:"usd",origin:"https://protect2.jussco.company",tier:"business",published:false})
 });
-const getPlan=key=>key==="one"?TEST_PLANS.one:key==="two"?TEST_PLANS.two:null;
+const getPlan=key=>typeof key==="string"&&Object.hasOwn(TEST_PLANS,key)?TEST_PLANS[key]:null;
 export {getPlan};
 export const testKey=env=>/^(sk|rk)_test_/.test(env.STRIPE_SECRET_KEY||"");
 const result=(status,body)=>({status,body});
@@ -72,6 +84,7 @@ export function isSubscriptionEvent(event){
 export async function createTestOrder(store,subject,input){
   const plan=getPlan(input?.plan);
   if(!plan)return result(400,{error:"invalid_plan"});
+  if(plan.published===false)return result(503,{error:"plan_not_published"});
   const existing=await store.findLiveOrder(plan.id);
   if(existing)return result(200,{purchase_id:existing.id,plan:plan.id,amount_minor:plan.amount,currency:plan.currency,test_mode:true,reused:true});
   const bytes=new Uint8Array(16);crypto.getRandomValues(bytes);
@@ -81,7 +94,7 @@ export async function createTestOrder(store,subject,input){
   return result(201,{purchase_id:purchaseId,plan:plan.id,amount_minor:plan.amount,currency:plan.currency,test_mode:true});
 }
 
-// GET /subscriptions/entitlement?plan=one|two — billing state only; never a service activation.
+// GET /subscriptions/entitlement?plan=one|two|one_business|two_business — billing state only; never a service activation.
 export async function planEntitlement(store,planKey){
   const plan=getPlan(planKey);
   if(!plan)return result(400,{error:"invalid_plan"});
@@ -107,6 +120,7 @@ export async function orderStatus(store,purchaseId){
 export async function checkoutTestSubscription(store,env,fetchImpl,subject,input,customerId){
   const plan=getPlan(input?.plan);
   if(!plan||!/^[A-Za-z0-9_-]{8,100}$/.test(input?.purchase_id||""))return result(400,{error:"invalid_plan_or_order"});
+  if(plan.published===false)return result(503,{error:"plan_not_published"});
   const order=await store.getOrder(input.purchase_id);
   if(!order||order.status!=="pending"||order.plan!==input.plan||
      order.product_id!==plan.product_id||order.merchant_id!==plan.merchant_id||
