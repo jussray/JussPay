@@ -5,7 +5,7 @@ const HEADERS = Object.freeze({
   'x-frame-options': 'DENY',
   'referrer-policy': 'strict-origin-when-cross-origin',
   'permissions-policy': 'camera=(), microphone=(), geolocation=()',
-  'cache-control': 'public, max-age=300'
+  'cache-control': 'no-store'
 });
 
 // A session probe returns only a role, never account, billing or merchant data.
