@@ -1,0 +1,9 @@
+{
+  "schema": "jusspay/live-immersive-html@v1",
+  "hostname": "jusspay.jussco.company",
+  "versionId": "944c8eb4-d0ad-4632-810e-e7a85c096e02",
+  "sha256": "a9ee02d4b8caed7673ae3702559880e1a2093691795e6936a6752f8e6779bff7",
+  "bytes": 2979373,
+  "observedAt": "2026-11-28",
+  "note": "SHA256 of the full rendered HTML string embedded in the live Cloudflare jusspay-public Worker; not a guarantee that live login or payment works."
+}
