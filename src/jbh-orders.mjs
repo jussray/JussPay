@@ -162,7 +162,9 @@ function privateReceiptSettings(env){
 }
 
 function requireLivePrivateReceiptConfig(env){
-  if(jbhLive(env)&&!privateReceiptSettings(env))fail(503,'jbh_private_receipt_not_configured');
+  // Both lanes must be able to persist the signed receipt before checkout is created.
+  // Live still has its separate readiness probe and explicit founder approval gate.
+  if(!privateReceiptSettings(env))fail(503,'jbh_private_receipt_not_configured');
 }
 
 async function signedPrivateRequest(env,settings,path,payload){
@@ -180,8 +182,8 @@ function requireCheckoutMode(env,mode){
 }
 
 async function requireLivePrivateReceiverReady(env){
-  if(!jbhLive(env))return;
   requireLivePrivateReceiptConfig(env);
+  if(!jbhLive(env))return;
   try{
     const schema='jbh-private/jusspay-live-readiness@v1';
     const response=await signedPrivateRequest(env,privateReceiptSettings(env),'readiness',{schema});
