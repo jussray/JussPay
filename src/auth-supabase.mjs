@@ -28,6 +28,6 @@ export default {async fetch(request,env){
     // Only the provider-confirmed user record may establish verified account status.
     const confirmedAt=typeof user?.email_confirmed_at==='string'?Date.parse(user.email_confirmed_at):NaN;
     if(user?.id!==claims.sub||user.aud!=='authenticated'||user.is_anonymous!==false||!Number.isFinite(confirmedAt)||confirmedAt>Date.now()||claims.exp<=Date.now()/1000)return json({error:'invalid_token'},401);
-    return json({subject:`${issuer}#${user.id}`,audience:'jusspay',expiresAt:claims.exp});
+    return json({subject:`${issuer}#${user.id}`,audience:'jusspay',expiresAt:claims.exp,...(claims.aal==='aal2'?{assurance:'aal2'}:{})});
   }catch{return json({error:'auth_provider_unavailable'},503);}
 }};
