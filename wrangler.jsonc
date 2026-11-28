@@ -45,7 +45,7 @@
     "APPROVED_PLANS": "{}",
     "JBH_ORDERS_ENABLED": "true",
     "JBH_STRIPE_LIVE": "true",
-    "JBH_LIVE_CHARGES_APPROVED": "false",
+    "JBH_LIVE_CHARGES_APPROVED": "true",
     "JBH_STOREFRONT_ORIGIN": "https://jussbeautifulhair.com",
     "RELEASE_SHA": "f8872857fc6f020580d0a3b71b02a9b5d45c6ece",
     "INTRODUCTORY_OFFERS_ENABLED": "false"
