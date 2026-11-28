@@ -21,5 +21,6 @@ jobs:
       - run: node scripts/check-jbh-release.mjs
         env:
           CF_ACCOUNT_ID: ${{ vars.CF_ACCOUNT_ID }}
+          CF_STOREFRONT_WORKER: ${{ vars.CF_STOREFRONT_WORKER }}
           CF_READ_TOKEN: ${{ secrets.CF_READ_TOKEN }}
           EXPECTED_RELEASE_SHA: ${{ inputs.release_sha }}
