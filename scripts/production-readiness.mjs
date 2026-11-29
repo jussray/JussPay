@@ -1,3 +1,4 @@
+import { plans, PRODUCT_IDS } from '../src/worker.mjs';
 import { readStableServing } from './cloudflare-serving-bindings.mjs';
 // Read-only production control-plane checks. Never enable live payments from this report.
 const REQUIRED_API_PATHS=['health*','webhook*','portal*','entitlements*','jbh/*','subscriptions/*','truthweaver/*','orders/*','version*','catalog*','checkout*'];
@@ -9,7 +10,13 @@ const recurringApproved=list=>{
   if(!Array.isArray(list))return false;
   const b=list.filter(x=>x?.name==='APPROVED_PLANS');
   if(b.length!==1||b[0].type!=='plain_text')return false;
-  try{const o=JSON.parse(b[0].text);return o&&typeof o==='object'&&!Array.isArray(o)&&Object.values(o).length>0&&Object.values(o).every(p=>p?.approved===true);}catch{return false;}
+  try{
+    const catalog=plans({APPROVED_PLANS:b[0].text});
+    const entries=Object.entries(catalog);
+    // Match runtime catalog validation and require a published product mapping.
+    // Neither syntactically valid IDs nor this report establish Stripe readiness.
+    return entries.length>0&&entries.every(([id])=>Object.hasOwn(PRODUCT_IDS,id));
+  }catch{return false;}
 };
 export function auditJussPayProduction(input={}){
   const {core=[],site=[],auth=[],receiver=[],storefront=[],routes=[],deployed={}}=input;
