@@ -202,14 +202,20 @@ async function requireLivePrivateReceiverReady(env){
   if(!jbhLive(env))return;
   requireLivePrivateReceiptConfig(env);
   try{
-    const schema='jbh-private/jusspay-live-readiness@v2';
+    const schema='jbh-private/jusspay-live-readiness@v3';
     const coreReleaseSha=env.RELEASE_SHA;
     if(!/^[a-f0-9]{40}$/.test(coreReleaseSha||''))fail(503,'jbh_private_receipt_unavailable');
     const nonce=crypto.randomUUID();
     const response=await signedPrivateRequest(env,privateReceiptSettings(env),'readiness',{schema,coreReleaseSha,nonce});
     if(response.ok){
-      const result=await response.json();
-      if(result?.schema===schema&&result.livemode===true&&result.configured===true&&result.checkoutAuthority==='approved-v2'&&result.coreReleaseSha===coreReleaseSha&&result.nonce===nonce&&/^[a-f0-9]{40}$/.test(result.releaseSha||''))return;
+      const raw=await boundedText(response,2048);
+      const signature=response.headers.get('x-jbh-response-signature')||'';
+      if(!/^[a-f0-9]{64}$/.test(signature))fail(503,'jbh_private_receipt_unavailable');
+      const enc=new TextEncoder();
+      const key=await crypto.subtle.importKey('raw',enc.encode(privateReceiptSettings(env).secret),{name:'HMAC',hash:'SHA-256'},false,['verify']);
+      if(!await crypto.subtle.verify('HMAC',key,Uint8Array.from(signature.match(/../g),x=>parseInt(x,16)),enc.encode('jbh-readiness-response@v3\n'+raw)))fail(503,'jbh_private_receipt_unavailable');
+      const result=JSON.parse(raw);
+      if(result?.schema===schema&&result.livemode===true&&result.configured===true&&result.checkoutAuthority==='approved-v3'&&result.coreReleaseSha===coreReleaseSha&&result.nonce===nonce&&/^[a-f0-9]{40}$/.test(result.releaseSha||''))return;
     }
   }catch{/* Never include receiver error bodies or credentials in a public response. */}
   fail(503,'jbh_private_receipt_unavailable');
