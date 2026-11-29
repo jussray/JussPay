@@ -14,3 +14,5 @@ The dual historical rollback gap remains: do not restore either pre-gate version
 Use independently controlled deployment permissions and a reviewed forward release.
 Before reopening, confirm the authority database, live provider, old session inventory,
 webhook continuity, and exact release identities. No approval is granted by this file.
+
+The v2 protocol requires a fresh nonce and exact core release identity on every signed authority probe. The receiver checks the approved core/receiver pair independently. Historical v1 and mixed versions fail closed. Every new release requires independent review of the new pair. Simultaneous rollback to two pre-gate versions still requires independent deployment restrictions.
