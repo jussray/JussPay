@@ -11,7 +11,9 @@ function fixture(overrides={}){
   const calls=[];
   const env={JBH_AUTOMATIC_TAX_ENABLED:'true',JBH_STRIPE_LIVE:'false',JBH_TEST_ACCOUNT_ID:'acct_testFixture',
     JBH_STRIPE_SECRET_KEY:'sk_test_fixture',JBH_STRIPE_API_VERSION:'fixture',JBH_STOREFRONT_ORIGIN:'https://merchant.example',
-    JBH_CATALOG:JSON.stringify(catalog),JBH_SHIPPING:JSON.stringify(shipping),...overrides};
+    JBH_CATALOG:JSON.stringify(catalog),JBH_SHIPPING:JSON.stringify(shipping),
+    JBH_JUSSPAY_RECEIPTS_ENABLED:'true',JBH_JUSSPAY_RECEIPT_SECRET:'r'.repeat(40),
+    JBH_PRIVATE_WORKER:{fetch:async()=>new Response('{}',{status:200})},...overrides};
   env.STRIPE_FETCH=async(url,options)=>{
     const path=new URL(url).pathname;
     calls.push({path,body:options.body});
