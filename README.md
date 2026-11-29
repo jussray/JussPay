@@ -15,7 +15,7 @@ Cloudflare Worker billing foundation for Juss&Co. **Not live or activated.** The
 
 No ambient-cookie authentication or browser CORS is provided. Product servers call JussPay using a visitor-scoped Bearer token. `AUTH` must be a **private service binding** implementing `POST https://auth.internal/verify`, validating that token against the actual app/session identity, and returning `{ "subject": "stable-global-user-id", "audience": "jusspay", "expiresAt": 1234567890 }`. The subject must be globally unique across all five apps. Tokens must expire and the auth service must deny inappropriate issuers, audiences, revoked sessions and tenants. Never forward an unverified `x-user-id` header or founder credentials.
 
-## JBH hair-order lane (sandbox by default; gated live code)
+## JBH hair-order lane (gated live code; isolated sandbox)
 
 **Vendor-specific runtime:** `src/jbh-vendor-adapters.mjs` models Dropship Beauty
 (app-based handoff), Faire (received wholesale inventory only), DSers
@@ -31,20 +31,22 @@ An owner-authored receipt alone is not proof of a working external integration.
 The three existing payment activation switches remain independent and default
 OFF. Never set them from this document alone.
 
-## JBH hair-order lane (sandbox only)
+## JBH hair-order lane (production live mode; charges gated)
+
+The supplied founder decision dated 2026-11-29 supersedes the sandbox-only clause for the production mode flag: keep `JBH_STRIPE_LIVE=true` in production and `false` in isolated sandbox/preview. This does not authorize charging. The separately administered approval and emergency-state checks in `src/jbh-live-policy.mjs` and all other applicable purchase gates must pass. Preserve mode and webhook continuity for existing order reconciliation.
 
 Separate from the five-app subscription core (founder ruling 2026-11-17). Physical hair and beauty orders for jussbeautifulhair.com, sold by the **Juss Ray Beauty Co** Stripe account (`acct_1TfbELRp7J40bCrl`). Code: `src/jbh-orders.mjs`; tests: `test/jbh-orders.test.mjs`.
 
 - `POST /jbh/checkout` (storefront server only, header `x-jbh-storefront-key`): `{ "requestId": "<uuid>", "items": [{ "sku", "quantity" }], "shipping": "standard" | "express" }`. Prices, shipping and totals come only from `JBH_CATALOG` and `JBH_SHIPPING`; client amounts are ignored and an unknown shipping value is rejected. The storefront sends one `requestId` per shopper attempt and reuses it on retry: the same id returns the same order and Checkout Session (Stripe idempotency key `jbh-checkout-<orderId>`); the same id with a different cart is refused (`request_id_reused`). The session collects a US shipping address and phone.
 - `GET /jbh/orders/:id` (storefront key): status and totals only, no shipping address, email or phone.
-- `POST /jbh/webhook` (own secret `JBH_STRIPE_WEBHOOK_SECRET`): verifies the raw-body signature, rejects live events, then re-reads the session from Stripe and requires id, order id, mode, currency, subtotal, shipping and total to match before marking the order paid. Mismatches write a receipt and change nothing. A paid order is written once to the owner's fulfillment queue, grouped by vendor, as `awaiting_owner_dispatch`. Refunds and disputes are matched through the PaymentIntent's own `jbh_order_id` metadata, so they apply even if they arrive before the paid event. They set the order to `refunded`, `partially_refunded` or `disputed` (a dispute is never overwritten by a refund) and hold dispatch; a later paid event cannot re-open the order. A refund or dispute after dispatch leaves an owner receipt.
+- `POST /jbh/webhook` (own secret `JBH_STRIPE_WEBHOOK_SECRET`): verifies the raw-body signature, rejects events from the wrong account or mode, then re-reads the session from Stripe and requires id, order id, mode, currency, subtotal, shipping and total to match before marking the order paid. Mismatches write a receipt and change nothing. A paid order is written once to the owner's fulfillment queue, grouped by vendor, as `awaiting_owner_dispatch`. Refunds and disputes are matched through the PaymentIntent's own `jbh_order_id` metadata, so they apply even if they arrive before the paid event. They set the order to `refunded`, `partially_refunded` or `disputed` (a dispute is never overwritten by a refund) and hold dispatch; a later paid event cannot re-open the order. A refund or dispute after dispatch leaves an owner receipt.
 - `GET /jbh/fulfillment` (header `x-jbh-owner-key`): the owner's open dispatch queue (`awaiting_owner_dispatch` and `hold`), including shipping details.
 - `POST /jbh/fulfillment/:id/dispatched` (owner key, optional `{ "note" }` up to 500 characters): the owner records that they placed the vendor order; it leaves the queue.
 - **Nothing contacts, pays or orders from a vendor.** Dispatch stays an owner action.
 
-Configuration (all required; the lane answers `503` until set): `JBH_ORDERS_ENABLED=true`, `JBH_STRIPE_LIVE=false`, `JBH_STRIPE_SECRET_KEY` (a `sk_test_`/`rk_test_` key; live keys are refused), `JBH_STRIPE_WEBHOOK_SECRET`, `JBH_STRIPE_API_VERSION`, `JBH_TEST_ACCOUNT_ID` (the Juss Ray Beauty Co sandbox account; checked against `/v1/account`), `JBH_STOREFRONT_KEY` and `JBH_OWNER_KEY` (32+ characters each), `JBH_STOREFRONT_ORIGIN` (exact https origin), `JBH_CATALOG` (`{ "SKU": { "approved": true, "name", "unitAmount" (cents), "currency": "usd", "vendor" } }`) and `JBH_SHIPPING` (`{ "standard", "express", "freeStandardOver" }` in cents, or `null` for no free tier). Webhook events: `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.async_payment_failed`, `checkout.session.expired`, `charge.refunded`, `charge.dispute.created`.
+Configuration (all required; the lane answers `503` until set): `JBH_ORDERS_ENABLED=true`, `JBH_STRIPE_LIVE=true` in production (`false` in sandbox), `JBH_STRIPE_SECRET_KEY` (a mode-matched `sk_`/`rk_` key), `JBH_STRIPE_WEBHOOK_SECRET`, `JBH_STRIPE_API_VERSION`, `JBH_TEST_ACCOUNT_ID` (required in sandbox only; the selected account is checked against `/v1/account`), `JBH_STOREFRONT_KEY` and `JBH_OWNER_KEY` (32+ characters each), `JBH_STOREFRONT_ORIGIN` (exact https origin), `JBH_CATALOG` (`{ "SKU": { "approved": true, "name", "unitAmount" (cents), "currency": "usd", "vendor" } }`) and `JBH_SHIPPING` (`{ "standard", "express", "freeStandardOver" }` in cents, or `null` for no free tier). Webhook events: `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.async_payment_failed`, `checkout.session.expired`, `charge.refunded`, `charge.dispute.created`.
 
-Not done yet: storefront wiring, a sandbox run against the real Juss Ray Beauty Co test account, a deployed Worker and route, and a live-mode gate.
+Remaining release evidence: actual storefront-to-Worker checkout and authentication, account/mode-matched provider and signed webhook delivery, private receipt persistence, approved offers and fulfillment authority. Deployed mode or code presence does not establish these outcomes.
 
 ## Activation gates
 

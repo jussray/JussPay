@@ -31,5 +31,6 @@ export function jbhConfigurationReview(env,checks){
   if(checks.privateReceiver)check('private_receipt_configuration_invalid',checks.privateReceiver);
   if(items.length)check('vendor_authority_unverified',()=>checks.authority(items));
   else blockers.push('vendor_authority_unverified');
-  return {mode:'configuration-review-only',configurationValid:blockers.length===0,blockers,ready:false,providerVerified:false,chargesCollected:false,orderDispatched:false};
+  return {mode:'configuration-review-only',configurationValid:blockers.length===0,blockers,ready:false,providerVerified:false,chargesCollected:false,orderDispatched:false,
+    paymentStatus:{stripeMode:env.JBH_STRIPE_LIVE==='true'?'live':env.JBH_STRIPE_LIVE==='false'?'sandbox':'unknown',legacyFlagRole:'deprecated_not_authority',liveAuthorizationVerified:false}};
 }
