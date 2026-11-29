@@ -84,3 +84,23 @@ test('readiness rejects incomplete, malformed and unmapped recurring catalogs',(
     assert.equal(report.liveChargingVerified,false);
   }
 });
+
+test('subscription configuration readiness fails when required serving infrastructure is missing',()=>{
+  const mutations=[
+    v=>{v.deployed.jusspay=false;},
+    v=>{v.deployed['jusspay-public']=false;},
+    v=>{v.deployed['jusspay-auth']=false;},
+    v=>{v.routes=v.routes.filter(r=>r.pattern!=='jusspay.jussco.company/*');},
+    ...['health*','webhook*','portal*','entitlements*','version*','catalog*','checkout*'].map(path=>v=>{v.routes=v.routes.filter(r=>r.pattern!=='jusspay.jussco.company/'+path);}),
+    v=>{v.core=v.core.filter(b=>b.name!=='RELEASE_SHA');},
+    v=>{v.core.push(text('RELEASE_SHA','b'.repeat(40)));},
+    v=>{v.core=v.core.map(b=>b.name==='STRIPE_API_VERSION'?text(b.name,''):b);}
+  ];
+  for(const mutate of mutations){
+    const v=complete();
+    mutate(v);
+    const report=auditJussPayProduction(v);
+    assert.equal(report.subscriptionConfigurationReady,false);
+    assert.equal(report.liveChargingVerified,false);
+  }
+});
