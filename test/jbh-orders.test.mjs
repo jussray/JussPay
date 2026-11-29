@@ -980,7 +980,7 @@ test('emergency stop blocks fresh storefront and internal checkout before provid
 
 
 test('historical receipt-only readiness cannot confer checkout authority',async()=>{
-  const h=liveEnv({__privateReadinessResponse:()=>Response.json({schema:'jbh-private/jusspay-live-readiness@v1',livemode:true,configured:true,releaseSha:'a'.repeat(40)})});
+  const h=liveEnv({JBH_CATALOG:JSON.stringify({'BRAZ-SEW-BW-10-12-14':CATALOG['BRAZ-SEW-BW-10-12-14']}),__privateReadinessResponse:()=>Response.json({schema:'jbh-private/jusspay-live-readiness@v1',livemode:true,configured:true,releaseSha:'a'.repeat(40)})});
   const requestId=crypto.randomUUID();
   const responses=[await worker.fetch(get('/jbh/health',sf),h.env),await worker.fetch(post('/jbh/checkout',{requestId,items:[{sku:'BRAZ-SEW-BW-10-12-14',quantity:1}]},{...sf,'x-jbh-checkout-mode':'live'}),h.env),await h.book.fetch(new Request('https://internal/checkout',{method:'POST',body:JSON.stringify({requestId,expectedMode:'live',priced:{}})}))];
   for(const response of responses){assert.equal(response.status,503);assert.equal((await response.json()).error,'jbh_private_receipt_unavailable');}

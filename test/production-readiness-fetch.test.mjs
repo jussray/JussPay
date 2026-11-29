@@ -15,7 +15,9 @@ test('read-only Cloudflare scan aggregates five Workers and routes without retur
   assert.equal(paths.length,11);
   assert.equal(response.readOnly,true);
   assert.equal(response.configurationReady,false);
-  assert.ok(response.blockers.includes('beauty_charge_approval_off'));
+  assert.ok(response.blockers.includes('beauty_founder_approval_binding_missing'));
+  assert.ok(response.blockers.includes('beauty_emergency_state_binding_missing'));
+  assert.equal(response.effectiveAuthorityVerified,false);
   assert.ok(!JSON.stringify(response).includes('test-token-only'));
 });
 test('failed or unauthorized Cloudflare reads fail closed without returning secrets',async()=>{
