@@ -42,6 +42,7 @@
   ],
   "vars": {
     "STRIPE_LIVE": "false",
+    "PAYMENTS_ENABLED": "false",
     "APPROVED_PLANS": "{}",
     "JBH_ORDERS_ENABLED": "true",
     "JBH_STRIPE_LIVE": "true",

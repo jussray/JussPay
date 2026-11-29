@@ -8,3 +8,21 @@ test('all structural checks cannot confer provider readiness',()=>{const r=jbhCo
 test('fails closed on unavailable authority and owner queue',()=>{const r=jbhConfigurationReview({JBH_FOUNDER_LIVE_APPROVAL:'approved-v1',JBH_LIVE_EMERGENCY_STATE:'clear-v1',JBH_STOREFRONT_ORIGIN:'https://jussbeautifulhair.com',JBH_STRIPE_LIVE:'true'},{...checks,owner:()=>{throw Error()},authority:()=>{throw Error()}});assert.deepEqual(r.blockers,['owner_queue_invalid','vendor_authority_unverified']);});
 test('malformed catalog entries produce a blocked diagnostic without calling vendor authority',()=>{for(const value of [null,[],{'JBH-TEST':null},{'JBH-TEST':{}}]){let calls=0;const r=jbhConfigurationReview({JBH_FOUNDER_LIVE_APPROVAL:'approved-v1',JBH_LIVE_EMERGENCY_STATE:'clear-v1',JBH_STOREFRONT_ORIGIN:'https://jussbeautifulhair.com',JBH_STRIPE_LIVE:'true'},{...checks,catalog:()=>value,authority:()=>{calls++;}});assert.equal(r.configurationValid,false);assert.ok(r.blockers.includes('catalog_invalid'));assert.ok(r.blockers.includes('vendor_authority_unverified'));assert.equal(calls,0);}});
 test('a deferred validator cannot certify synchronous configuration',()=>{for(const key of ['ready','shipping','owner','authority']){const r=jbhConfigurationReview({JBH_FOUNDER_LIVE_APPROVAL:'approved-v1',JBH_LIVE_EMERGENCY_STATE:'clear-v1',JBH_STOREFRONT_ORIGIN:'https://jussbeautifulhair.com',JBH_STRIPE_LIVE:'true'},{...checks,[key]:()=>Promise.resolve()});assert.equal(r.configurationValid,false);assert.equal(r.providerVerified,false);}});
+
+test('legacy approval flag is reported as obsolete, not as checkout authority',()=>{
+  for(const value of ['false','true',undefined,'sensitive-unexpected-value']){
+    const r=jbhConfigurationReview({JBH_LIVE_CHARGES_APPROVED:value,JBH_STRIPE_LIVE:'true'},checks);
+    assert.deepEqual(r.paymentStatus,{stripeMode:'live',legacyFlagRole:'deprecated_not_authority',liveAuthorizationVerified:false});
+    assert.ok(r.blockers.includes('live_approval_missing'));
+    assert.equal(r.ready,false);
+    assert.equal(r.chargesCollected,false);
+    assert.ok(!JSON.stringify(r).includes('sensitive-unexpected-value'));
+  }
+});
+test('sandbox mode is distinguished from production and invalid mode is unknown',()=>{
+  for(const [value,expected] of [['false','sandbox'],[undefined,'unknown']]){
+    const r=jbhConfigurationReview({JBH_STRIPE_LIVE:value},checks);
+    assert.equal(r.paymentStatus.stripeMode,expected);
+    assert.equal(r.paymentStatus.liveAuthorizationVerified,false);
+  }
+});
