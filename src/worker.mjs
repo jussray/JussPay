@@ -82,7 +82,7 @@ export async function stripe(env,path,method='GET',data,key){
   if(!r.ok) fail(502,'stripe_unavailable');
   return r.json();
 }
-async function account(env,forPurchase=false){const a=await stripe(env,'account');if(a.id!==stripeConfiguration(env).accountId)fail(503,'stripe_account_mismatch');if(forPurchase&&(!a.charges_enabled||!a.details_submitted))fail(503,'stripe_account_not_ready');}
+async function account(env,forPurchase=false){const a=await stripe(env,'account');if(a.id!==stripeConfiguration(env).accountId)fail(503,'stripe_account_mismatch');if(forPurchase&&(!a.charges_enabled||!a.details_submitted))fail(503,'stripe_account_not_ready');if(forPurchase&&env.STRIPE_LIVE==='true'){const tax=await stripe(env,'tax/settings');if(tax?.livemode!==true||tax?.status!=='active')fail(503,'stripe_tax_not_ready');}}
 async function identity(request,env){
   const token=request.headers.get('authorization');
   if(!token?.startsWith('Bearer ') || token.length>8192) fail(401,'authentication_required');
