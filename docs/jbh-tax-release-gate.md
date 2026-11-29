@@ -30,5 +30,6 @@ Before separately authorizing a live cutover:
 
 The release verifier still sets `taxPolicyVerified:false` because binding
 presence cannot establish product tax classification, jurisdictional coverage,
-or provider calculations. The production committed charging switch must remain
-`JBH_LIVE_CHARGES_APPROVED=false` until separately authorized.
+or provider calculations. Keep the retired `JBH_LIVE_CHARGES_APPROVED` flag false in versioned configuration.
+Live authorization comes only from the separately managed runtime authority
+and emergency state described in [Payment Safety Gate](../PAYMENT_SAFETY_GATE.md).
