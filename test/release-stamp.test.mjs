@@ -5,8 +5,8 @@ import { stampReleaseConfig } from '../scripts/stamp-release.mjs';
 const SAMPLE = JSON.stringify({
   name:'jusspay',
   services:[{binding:'AUTH',service:'jusspay-auth'},{binding:'JBH_PRIVATE_WORKER',service:'jbh-private-payment-control'}],
-  vars:{STRIPE_LIVE:'false',APPROVED_PLANS:'{}',JBH_ORDERS_ENABLED:'true',JBH_STRIPE_LIVE:'true',JBH_LIVE_CHARGES_APPROVED:'false',RELEASE_SHA:'f8872857fc6f020580d0a3b71b02a9b5d45c6ece'},
-  previews:{vars:{STRIPE_LIVE:'false',JBH_ORDERS_ENABLED:'false',JBH_STRIPE_LIVE:'false',JBH_LIVE_CHARGES_APPROVED:'false',JBH_PRIVATE_RECEIPTS_ENABLED:'false',RELEASE_SHA:'preview-not-production'},durable_objects:{bindings:[{name:'JBH_ORDERS',class_name:'JbhOrderBook'}]}}
+  vars:{STRIPE_LIVE:'false',PAYMENTS_ENABLED:'false',APPROVED_PLANS:'{}',JBH_ORDERS_ENABLED:'true',JBH_STRIPE_LIVE:'true',JBH_LIVE_CHARGES_APPROVED:'false',RELEASE_SHA:'f8872857fc6f020580d0a3b71b02a9b5d45c6ece'},
+  previews:{vars:{STRIPE_LIVE:'false',PAYMENTS_ENABLED:'false',JBH_ORDERS_ENABLED:'false',JBH_STRIPE_LIVE:'false',JBH_LIVE_CHARGES_APPROVED:'false',JBH_PRIVATE_RECEIPTS_ENABLED:'false',RELEASE_SHA:'preview-not-production'},durable_objects:{bindings:[{name:'JBH_ORDERS',class_name:'JbhOrderBook'}]}}
 });
 const SHA='7519f3231f567d6aac5cae6beb6abc2097a13152';
 
@@ -43,3 +43,14 @@ test('stamping cannot overwrite independently administered payment secrets',()=>
 });
 
 test('nested bindings and name references cannot declare payment authority',()=>{for(const name of ['JBH_FOUNDER_LIVE_APPROVAL','JBH_LIVE_EMERGENCY_STATE']){const cfg=JSON.parse(SAMPLE);cfg.env={nested:{bindings:[{name}]}};assert.throws(()=>stampReleaseConfig(JSON.stringify(cfg),SHA),/Runtime payment authority/);cfg.env={nested:{bindings:[{[name]:'false'}]}};assert.throws(()=>stampReleaseConfig(JSON.stringify(cfg),SHA),/Runtime payment authority/);}});
+
+test('release stamp requires explicit disabled checkout in production and preview',()=>{
+  for(const scope of ['production','preview']){
+    for(const value of [undefined,'true','TRUE','']){
+      const config=JSON.parse(SAMPLE);
+      const vars=scope==='production'?config.vars:config.previews.vars;
+      if(value===undefined)delete vars.PAYMENTS_ENABLED;else vars.PAYMENTS_ENABLED=value;
+      assert.throws(()=>stampReleaseConfig(JSON.stringify(config),SHA),/payment|preview/i);
+    }
+  }
+});

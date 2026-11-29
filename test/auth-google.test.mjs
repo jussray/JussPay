@@ -149,7 +149,7 @@ test('Wrangler declares private JussPay AUTH without enabling public billing',()
   assert.equal(worker.workers_dev,false);
   assert.equal(worker.vars.STRIPE_LIVE,'false');
   assert.equal(worker.vars.INTRODUCTORY_OFFERS_ENABLED,'false');
-  assert.equal(worker.vars.PAYMENTS_ENABLED,undefined);
+  assert.equal(worker.vars.PAYMENTS_ENABLED,'false');
   assert.equal(authWorker.workers_dev,false);
   assert.equal(authWorker.preview_urls,false);
   assert.equal(authWorker.vars.PROMPTOS_GOOGLE_CLIENT_ID,clientId);
