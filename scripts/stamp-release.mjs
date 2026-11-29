@@ -3,12 +3,19 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
+import { JBH_RUNTIME_AUTHORITY_NAMES } from '../src/jbh-live-policy.mjs';
 
 export function stampReleaseConfig(raw, sha) {
   if (typeof sha !== 'string' || !/^[0-9a-f]{40}$/.test(sha)) {
     throw new Error('WORKERS_CI_COMMIT_SHA must be a full lowercase Git SHA');
   }
   const cfg = JSON.parse(raw);
+  const declaresRuntimeAuthority = value => {
+    if (typeof value === 'string') return JBH_RUNTIME_AUTHORITY_NAMES.includes(value);
+    return Boolean(value && typeof value === 'object' && Object.entries(value)
+      .some(([key, item]) => JBH_RUNTIME_AUTHORITY_NAMES.includes(key) || declaresRuntimeAuthority(item)));
+  };
+  if (declaresRuntimeAuthority(cfg)) throw new Error('Runtime payment authority must not be declared in release config');
   if (!cfg?.vars || cfg.name !== 'jusspay' ||
       cfg.vars.JBH_LIVE_CHARGES_APPROVED !== 'false' || cfg.vars.STRIPE_LIVE !== 'false') {
     throw new Error('Refusing to stamp unsafe production payment settings');

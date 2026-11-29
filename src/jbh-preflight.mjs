@@ -1,3 +1,5 @@
+import {jbhFounderApproved} from './jbh-live-policy.mjs';
+
 // Configuration-only diagnostics. Never call Stripe, the order book or a supplier.
 // The caller must authenticate and supply the existing synchronous validators.
 export function jbhConfigurationReview(env,checks){
@@ -13,7 +15,7 @@ export function jbhConfigurationReview(env,checks){
     }catch{blockers.push(name);return {ok:false};}
   };
   if(env.JBH_STRIPE_LIVE!=='true')blockers.push('live_mode_not_selected');
-  if(env.JBH_LIVE_CHARGES_APPROVED!=='true')blockers.push('live_approval_missing');
+  if(!jbhFounderApproved(env))blockers.push('live_approval_missing');
   check('runtime_configuration_invalid',checks.ready);
   const catalog=check('catalog_invalid',checks.catalog,value=>{
     if(!value||typeof value!=='object'||Array.isArray(value))throw Error('invalid_catalog');

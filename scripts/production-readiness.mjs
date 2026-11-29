@@ -1,3 +1,4 @@
+import { readStableServing } from './cloudflare-serving-bindings.mjs';
 // Read-only production control-plane checks. Never enable live payments from this report.
 const REQUIRED_API_PATHS=['health*','webhook*','portal*','entitlements*','jbh/*','subscriptions/*','truthweaver/*','orders/*','version*','catalog*','checkout*'];
 const has=(list,name,type,value)=>Array.isArray(list)&&list.filter(b=>b?.name===name).length===1&&list.some(b=>b.name===name&&b.type===type&&(value===undefined||(type==='plain_text'?b.text===value:b.service===value)));
@@ -39,7 +40,9 @@ export function auditJussPayProduction(input={}){
   add('subscription_api_version_missing',cred(core,'STRIPE_API_VERSION')||has(core,'STRIPE_API_VERSION','plain_text'));
   add('beauty_orders_disabled',flag(core,'JBH_ORDERS_ENABLED'));
   add('beauty_mode_disabled',flag(core,'JBH_STRIPE_LIVE'));
-  add('beauty_charge_approval_off',flag(core,'JBH_LIVE_CHARGES_APPROVED'));
+  add('beauty_legacy_approval_not_disabled',flag(core,'JBH_LIVE_CHARGES_APPROVED','false'));
+  add('beauty_founder_approval_binding_missing',cred(core,'JBH_FOUNDER_LIVE_APPROVAL'));
+  add('beauty_emergency_state_binding_missing',cred(core,'JBH_LIVE_EMERGENCY_STATE'));
   add('beauty_catalog_missing',cred(core,'JBH_CATALOG'));
   add('beauty_shipping_missing',cred(core,'JBH_SHIPPING'));
   add('beauty_authority_missing',cred(core,'JBH_VENDOR_SALES_AUTHORITY'));
@@ -48,6 +51,7 @@ export function auditJussPayProduction(input={}){
   add('beauty_stripe_key_missing',cred(core,'JBH_STRIPE_SECRET_KEY'));
   add('beauty_webhook_key_missing',cred(core,'JBH_STRIPE_WEBHOOK_SECRET'));
   add('beauty_api_version_missing',cred(core,'JBH_STRIPE_API_VERSION'));
+  add('beauty_automatic_tax_off',flag(core,'JBH_AUTOMATIC_TAX_ENABLED'));
   add('beauty_persistent_prices_off',flag(core,'JBH_PERSISTENT_PRICES_ENABLED'));
   add('beauty_price_map_missing',cred(core,'JBH_STRIPE_PRICE_MAP'));
   add('beauty_private_receipts_off',flag(core,'JBH_PRIVATE_LIVE_RECEIPTS_ENABLED'));
@@ -55,6 +59,7 @@ export function auditJussPayProduction(input={}){
   add('private_receiver_disabled',flag(receiver,'JBH_JUSSPAY_LIVE_RECEIPTS_ENABLED'));
   add('private_receiver_key_missing',cred(receiver,'JBH_JUSSPAY_LIVE_RECEIPT_SECRET'));
   add('private_receiver_database_unconfigured',cred(receiver,'DATABASE_URL'));
+  add('private_receiver_authority_database_unconfigured',cred(receiver,'JBH_LIVE_AUTHORITY_DATABASE_URL'));
   add('private_receiver_return_service_missing',svc(receiver,'JUSSPAY','jusspay'));
   add('storefront_provider_mismatch',flag(storefront,'JBH_COMMERCE_PROVIDER','jusspay'));
   add('storefront_live_off',flag(storefront,'JBH_JUSSPAY_LIVE_ENABLED'));
@@ -66,7 +71,7 @@ export function auditJussPayProduction(input={}){
   const blockers=Object.entries(checks).filter(([,ok])=>!ok).map(([id])=>id);
   const subscriptionConfigurationReady=!Object.entries(checks).some(([id,ok])=>!ok&&(id.startsWith('subscription_')||['core_auth_service_missing','core_billing_store_missing','auth_provider_binding_missing','site_auth_service_missing'].includes(id)));
   const beautyConfigurationReady=!Object.entries(checks).some(([id,ok])=>!ok&&(/^(beauty_|private_receiver_|storefront_)/.test(id)));
-  return {schema:'jusspay/production-readiness@v1',readOnly:true,configurationReady:blockers.length===0,subscriptionConfigurationReady,beautyConfigurationReady,checks,blockers,billingStatusVerified:false,providerVerified:false,customerCheckoutVerified:false,supplierHandoffVerified:false,liveChargingVerified:false};
+  return {schema:'jusspay/production-readiness@v1',readOnly:true,configurationReady:blockers.length===0,subscriptionConfigurationReady,beautyConfigurationReady,checks,blockers,billingStatusVerified:false,providerVerified:false,customerCheckoutVerified:false,supplierHandoffVerified:false,effectiveAuthorityVerified:false,taxPolicyVerified:false,liveChargingVerified:false};
 }
 export async function fetchJussPayProduction({accountId,zoneId,token,fetchImpl=fetch}){
   if(!/^[a-f0-9]{32}$/i.test(accountId||'')||!/^[a-f0-9]{32}$/i.test(zoneId||'')||!token)throw Error('Missing read-only Cloudflare credentials and IDs');
@@ -75,14 +80,15 @@ export async function fetchJussPayProduction({accountId,zoneId,token,fetchImpl=f
   const names={core:'jusspay',site:'jusspay-public',auth:'jusspay-auth',receiver:'jbh-private-payment-control',storefront:'jussbeautifulhair-site'};
   const state={deployed:{}};
   const workerResults=await Promise.all(Object.entries(names).map(async ([key,name])=>{
-    try{const [settings,deployments]=await Promise.all([get(base+name+'/settings'),get(base+name+'/deployments?per_page=1')]);
-      const present=Array.isArray(deployments?.deployments)&&deployments.deployments.length>0;
-      return {key,name,bindings:settings?.bindings||[],present};
-    }catch{return {key,name,bindings:[],present:false};}
+    try {
+      const {bindings,versionId,deploymentId}=await readStableServing(suffix=>get(base+suffix),name);
+      return {key,name,bindings,present:true,serving:{verified:true,deploymentId,versionId}};
+    }catch{return {key,name,bindings:[],present:false,serving:{verified:false}};}
   }));
   for(const r of workerResults){state[r.key]=r.bindings;state.deployed[r.name]=r.present;}
   try{state.routes=await get('/zones/'+zoneId+'/workers/routes');}catch{state.routes=[];}
-  return auditJussPayProduction(state);
+  return {...auditJussPayProduction(state),bindingEvidence:'serving-version',
+    servingWorkers:Object.fromEntries(workerResults.map(({name,serving})=>[name,serving]))};
 }
 if(process.argv[1] && import.meta.url === new URL('file://'+process.argv[1]).href){
   fetchJussPayProduction({accountId:process.env.CF_ACCOUNT_ID,zoneId:process.env.CF_ZONE_ID,token:process.env.CF_READ_TOKEN})

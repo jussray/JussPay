@@ -8,9 +8,9 @@ const svc=(name,service)=>({name,type:'service',service});
 const durable=name=>({name,type:'durable_object_namespace'});
 const routes=['/health*','/webhook*','/portal*','/entitlements*','/jbh/*','/subscriptions/*','/truthweaver/*','/orders/*','/version*','/catalog*','/checkout*'];
 function complete(){return {
-  core:[text('RELEASE_SHA','a'.repeat(40)),text('STRIPE_LIVE'),text('PAYMENTS_ENABLED'),text('APPROVED_REFUND_POLICY','account_hold'),text('APP_ORIGIN','https://jusspay.jussco.company'),text('APPROVED_PLANS',JSON.stringify({chief:{approved:true}})),secret('STRIPE_SECRET_KEY'),secret('STRIPE_WEBHOOK_SECRET'),secret('STRIPE_API_VERSION'),svc('AUTH','jusspay-auth'),durable('BILLING'),durable('JBH_ORDERS'),svc('JBH_PRIVATE_WORKER','jbh-private-payment-control'),text('JBH_STRIPE_LIVE'),text('JBH_ORDERS_ENABLED'),text('JBH_LIVE_CHARGES_APPROVED'),text('JBH_PERSISTENT_PRICES_ENABLED'),secret('JBH_CATALOG'),secret('JBH_STRIPE_PRICE_MAP'),secret('JBH_SHIPPING'),secret('JBH_VENDOR_SALES_AUTHORITY'),secret('JBH_STOREFRONT_KEY'),secret('JBH_OWNER_KEY'),secret('JBH_STRIPE_SECRET_KEY'),secret('JBH_STRIPE_WEBHOOK_SECRET'),secret('JBH_STRIPE_API_VERSION'),text('JBH_PRIVATE_LIVE_RECEIPTS_ENABLED'),secret('JBH_PRIVATE_LIVE_RECEIPT_SECRET')],
+  core:[text('RELEASE_SHA','a'.repeat(40)),text('STRIPE_LIVE'),text('PAYMENTS_ENABLED'),text('APPROVED_REFUND_POLICY','account_hold'),text('APP_ORIGIN','https://jusspay.jussco.company'),text('APPROVED_PLANS',JSON.stringify({chief:{approved:true}})),secret('STRIPE_SECRET_KEY'),secret('STRIPE_WEBHOOK_SECRET'),secret('STRIPE_API_VERSION'),svc('AUTH','jusspay-auth'),durable('BILLING'),durable('JBH_ORDERS'),svc('JBH_PRIVATE_WORKER','jbh-private-payment-control'),text('JBH_STRIPE_LIVE'),text('JBH_ORDERS_ENABLED'),text('JBH_LIVE_CHARGES_APPROVED','false'),secret('JBH_FOUNDER_LIVE_APPROVAL'),secret('JBH_LIVE_EMERGENCY_STATE'),text('JBH_PERSISTENT_PRICES_ENABLED'),text('JBH_AUTOMATIC_TAX_ENABLED'),secret('JBH_CATALOG'),secret('JBH_STRIPE_PRICE_MAP'),secret('JBH_SHIPPING'),secret('JBH_VENDOR_SALES_AUTHORITY'),secret('JBH_STOREFRONT_KEY'),secret('JBH_OWNER_KEY'),secret('JBH_STRIPE_SECRET_KEY'),secret('JBH_STRIPE_WEBHOOK_SECRET'),secret('JBH_STRIPE_API_VERSION'),text('JBH_PRIVATE_LIVE_RECEIPTS_ENABLED'),secret('JBH_PRIVATE_LIVE_RECEIPT_SECRET')],
   site:[svc('AUTH','jusspay-auth')],auth:[text('PROMPTOS_GOOGLE_CLIENT_ID','google-client-id')],
-  receiver:[text('JBH_JUSSPAY_LIVE_RECEIPTS_ENABLED'),secret('JBH_JUSSPAY_LIVE_RECEIPT_SECRET'),secret('DATABASE_URL'),svc('JUSSPAY','jusspay')],
+  receiver:[text('JBH_JUSSPAY_LIVE_RECEIPTS_ENABLED'),secret('JBH_JUSSPAY_LIVE_RECEIPT_SECRET'),secret('DATABASE_URL'),secret('JBH_LIVE_AUTHORITY_DATABASE_URL'),svc('JUSSPAY','jusspay')],
   storefront:[text('JBH_COMMERCE_PROVIDER','jusspay'),text('JBH_JUSSPAY_LIVE_ENABLED'),svc('JBH_JUSSPAY','jusspay'),secret('JBH_JUSSPAY_VARIANT_SKUS'),secret('JBH_JUSSPAY_STOREFRONT_KEY'),secret('JBH_STRIPE_APPROVED_OFFERS'),secret('JBH_STRIPE_COMMERCE_MODE')],
   routes:[{pattern:'jusspay.jussco.company/*',script:'jusspay-public'},...routes.map(r=>({pattern:'jusspay.jussco.company'+r,script:'jusspay'}))],
   deployed:{jusspay:true,'jusspay-public':true,'jusspay-auth':true,'jbh-private-payment-control':true,'jussbeautifulhair-site':true}
@@ -37,9 +37,9 @@ test('complete configuration is NOT proof of provider, billing, checkout or vend
 test('missing private receipt storage and disabled charge gate are explicit blockers',()=>{
   const v=complete();
   v.receiver=v.receiver.filter(x=>x.name!=='DATABASE_URL');
-  v.core=v.core.map(x=>x.name==='JBH_LIVE_CHARGES_APPROVED'?text(x.name,'false'):x);
+  v.core=v.core.filter(x=>x.name!=='JBH_FOUNDER_LIVE_APPROVAL');
   const r=auditJussPayProduction(v);
-  assert.ok(r.blockers.includes('beauty_charge_approval_off'));
+  assert.ok(r.blockers.includes('beauty_founder_approval_binding_missing'));
   assert.ok(r.blockers.includes('private_receiver_database_unconfigured'));
   assert.equal(r.beautyConfigurationReady,false);
 });
@@ -60,4 +60,15 @@ test('duplicate bindings are not trusted and arbitrary binding values never appe
   const r=auditJussPayProduction(v);
   assert.ok(r.blockers.includes('subscription_stripe_key_missing'));
   assert.ok(!JSON.stringify(r).includes('SUPER_SECRET_TOKEN_123'));
+});
+
+test('metadata cannot establish effective authority and legacy approval cannot be enabled',()=>{const v=complete();assert.equal(auditJussPayProduction(v).effectiveAuthorityVerified,false);v.core=v.core.map(x=>x.name==='JBH_LIVE_CHARGES_APPROVED'?text(x.name,'true'):x);assert.ok(auditJussPayProduction(v).blockers.includes('beauty_legacy_approval_not_disabled'));v.receiver=v.receiver.filter(x=>x.name!=='JBH_LIVE_AUTHORITY_DATABASE_URL');assert.ok(auditJussPayProduction(v).blockers.includes('private_receiver_authority_database_unconfigured'));});
+
+test('portfolio audit cannot call Beauty ready without literal automatic tax opt-in',()=>{
+  const v=complete();
+  v.core=v.core.filter(b=>b.name!=='JBH_AUTOMATIC_TAX_ENABLED');
+  const r=auditJussPayProduction(v);
+  assert.ok(r.blockers.includes('beauty_automatic_tax_off'));
+  assert.equal(r.beautyConfigurationReady,false);
+  assert.equal(r.taxPolicyVerified,false);
 });
