@@ -468,7 +468,7 @@ const liveEnv=(overrides={})=>jbhEnv({
     const path=new URL(request.url).pathname;
     if(path==='/internal/jusspay/live/readiness'){
       if(overrides.__privateReadinessResponse)return overrides.__privateReadinessResponse();
-      return Response.json({schema:'jbh-private/jusspay-live-readiness@v1',livemode:true,configured:true,releaseSha:'a'.repeat(40)});
+      return Response.json({schema:'jbh-private/jusspay-live-readiness@v1',livemode:true,configured:true,checkoutAuthority:'approved-v1',releaseSha:'a'.repeat(40)});
     }
     if(overrides.JBH_PRIVATE_WORKER?.fetch)return overrides.JBH_PRIVATE_WORKER.fetch(request);
     const p=await request.json();
@@ -974,6 +974,16 @@ test('emergency stop blocks fresh storefront and internal checkout before provid
     assert.equal(response.status,503);
     assert.equal((await response.json()).error,'jbh_live_not_approved');
   }
+  assert.equal(h.calls.length,0);
+  assert.equal((await h.book.state.storage.list({prefix:''})).size,0);
+});
+
+
+test('historical receipt-only readiness cannot confer checkout authority',async()=>{
+  const h=liveEnv({__privateReadinessResponse:()=>Response.json({schema:'jbh-private/jusspay-live-readiness@v1',livemode:true,configured:true,releaseSha:'a'.repeat(40)})});
+  const requestId=crypto.randomUUID();
+  const responses=[await worker.fetch(get('/jbh/health',sf),h.env),await worker.fetch(post('/jbh/checkout',{requestId,items:[{sku:'BRAZ-SEW-BW-10-12-14',quantity:1}]},{...sf,'x-jbh-checkout-mode':'live'}),h.env),await h.book.fetch(new Request('https://internal/checkout',{method:'POST',body:JSON.stringify({requestId,expectedMode:'live',priced:{}})}))];
+  for(const response of responses){assert.equal(response.status,503);assert.equal((await response.json()).error,'jbh_private_receipt_unavailable');}
   assert.equal(h.calls.length,0);
   assert.equal((await h.book.state.storage.list({prefix:''})).size,0);
 });

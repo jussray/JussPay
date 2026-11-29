@@ -41,3 +41,5 @@ test('stamping cannot overwrite independently administered payment secrets',()=>
     assert.throws(()=>stampReleaseConfig(JSON.stringify(config),SHA),/Runtime payment authority/);
   }
 });
+
+test('nested bindings and name references cannot declare payment authority',()=>{for(const name of ['JBH_FOUNDER_LIVE_APPROVAL','JBH_LIVE_EMERGENCY_STATE']){const cfg=JSON.parse(SAMPLE);cfg.env={nested:{bindings:[{name}]}};assert.throws(()=>stampReleaseConfig(JSON.stringify(cfg),SHA),/Runtime payment authority/);cfg.env={nested:{bindings:[{[name]:'false'}]}};assert.throws(()=>stampReleaseConfig(JSON.stringify(cfg),SHA),/Runtime payment authority/);}});

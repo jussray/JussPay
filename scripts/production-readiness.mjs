@@ -39,7 +39,9 @@ export function auditJussPayProduction(input={}){
   add('subscription_api_version_missing',cred(core,'STRIPE_API_VERSION')||has(core,'STRIPE_API_VERSION','plain_text'));
   add('beauty_orders_disabled',flag(core,'JBH_ORDERS_ENABLED'));
   add('beauty_mode_disabled',flag(core,'JBH_STRIPE_LIVE'));
-  add('beauty_charge_approval_off',flag(core,'JBH_LIVE_CHARGES_APPROVED'));
+  add('beauty_legacy_approval_not_disabled',flag(core,'JBH_LIVE_CHARGES_APPROVED','false'));
+  add('beauty_founder_approval_binding_missing',cred(core,'JBH_FOUNDER_LIVE_APPROVAL'));
+  add('beauty_emergency_state_binding_missing',cred(core,'JBH_LIVE_EMERGENCY_STATE'));
   add('beauty_catalog_missing',cred(core,'JBH_CATALOG'));
   add('beauty_shipping_missing',cred(core,'JBH_SHIPPING'));
   add('beauty_authority_missing',cred(core,'JBH_VENDOR_SALES_AUTHORITY'));
@@ -55,6 +57,7 @@ export function auditJussPayProduction(input={}){
   add('private_receiver_disabled',flag(receiver,'JBH_JUSSPAY_LIVE_RECEIPTS_ENABLED'));
   add('private_receiver_key_missing',cred(receiver,'JBH_JUSSPAY_LIVE_RECEIPT_SECRET'));
   add('private_receiver_database_unconfigured',cred(receiver,'DATABASE_URL'));
+  add('private_receiver_authority_database_unconfigured',cred(receiver,'JBH_LIVE_AUTHORITY_DATABASE_URL'));
   add('private_receiver_return_service_missing',svc(receiver,'JUSSPAY','jusspay'));
   add('storefront_provider_mismatch',flag(storefront,'JBH_COMMERCE_PROVIDER','jusspay'));
   add('storefront_live_off',flag(storefront,'JBH_JUSSPAY_LIVE_ENABLED'));
@@ -66,7 +69,7 @@ export function auditJussPayProduction(input={}){
   const blockers=Object.entries(checks).filter(([,ok])=>!ok).map(([id])=>id);
   const subscriptionConfigurationReady=!Object.entries(checks).some(([id,ok])=>!ok&&(id.startsWith('subscription_')||['core_auth_service_missing','core_billing_store_missing','auth_provider_binding_missing','site_auth_service_missing'].includes(id)));
   const beautyConfigurationReady=!Object.entries(checks).some(([id,ok])=>!ok&&(/^(beauty_|private_receiver_|storefront_)/.test(id)));
-  return {schema:'jusspay/production-readiness@v1',readOnly:true,configurationReady:blockers.length===0,subscriptionConfigurationReady,beautyConfigurationReady,checks,blockers,billingStatusVerified:false,providerVerified:false,customerCheckoutVerified:false,supplierHandoffVerified:false,liveChargingVerified:false};
+  return {schema:'jusspay/production-readiness@v1',readOnly:true,configurationReady:blockers.length===0,subscriptionConfigurationReady,beautyConfigurationReady,checks,blockers,billingStatusVerified:false,providerVerified:false,customerCheckoutVerified:false,supplierHandoffVerified:false,effectiveAuthorityVerified:false,liveChargingVerified:false};
 }
 export async function fetchJussPayProduction({accountId,zoneId,token,fetchImpl=fetch}){
   if(!/^[a-f0-9]{32}$/i.test(accountId||'')||!/^[a-f0-9]{32}$/i.test(zoneId||'')||!token)throw Error('Missing read-only Cloudflare credentials and IDs');

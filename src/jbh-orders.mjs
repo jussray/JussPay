@@ -206,7 +206,7 @@ async function requireLivePrivateReceiverReady(env){
     const response=await signedPrivateRequest(env,privateReceiptSettings(env),'readiness',{schema});
     if(response.ok){
       const result=await response.json();
-      if(result?.schema===schema&&result.livemode===true&&result.configured===true&&/^[a-f0-9]{40}$/.test(result.releaseSha||''))return;
+      if(result?.schema===schema&&result.livemode===true&&result.configured===true&&result.checkoutAuthority==='approved-v1'&&/^[a-f0-9]{40}$/.test(result.releaseSha||''))return;
     }
   }catch{/* Never include receiver error bodies or credentials in a public response. */}
   fail(503,'jbh_private_receipt_unavailable');
@@ -429,6 +429,7 @@ export class JbhOrderBook{
     const env=this.env,storage=this.state.storage;
     requireCheckoutMode(env,expectedMode);
     if(jbhLive(env)&&!jbhFounderApproved(env))fail(503,'jbh_live_not_approved');
+    await requireLivePrivateReceiverReady(env);
     const fingerprint=await digest(JSON.stringify([priced.items.map(x=>[x.sku,x.quantity,x.unitAmount,...(x.stripePriceId?[x.stripePriceId,x.stripeProductId]:[])]),priced.shipping,priced.total,...(priced.taxPolicy?[priced.taxPolicy,priced.shippingTaxCode,priced.items.map(x=>x.taxCode)]:[])]));
     let id=await storage.get(`request:${requestId}`);
     let order=id?await storage.get(`order:${id}`):null;
@@ -476,6 +477,8 @@ export class JbhOrderBook{
     requireLivePrivateReceiptConfig(env);
     await jbhAccount(env,true);
     await verifyPersistentPrices(env,order.items);
+    // Fresh authority decision immediately before creating a charge-capable session.
+    await requireLivePrivateReceiverReady(env);
     const s=await jbhStripe(env,'checkout/sessions','POST',form,`jbh-checkout-${id}`);
     if(!new RegExp(`^cs_${jbhLive(env)?'live':'test'}_`).test(s.id||'')||s.livemode!==jbhLive(env)||typeof s.url!=='string')fail(502,'stripe_unavailable');
     if(order.taxPolicy==='inclusive_v1'&&(s.automatic_tax?.enabled!==true||!['complete','requires_location_inputs'].includes(s.automatic_tax.status)))fail(502,'jbh_tax_configuration_mismatch');
