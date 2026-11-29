@@ -17,12 +17,13 @@ export function stampReleaseConfig(raw, sha) {
   };
   if (declaresRuntimeAuthority(cfg)) throw new Error('Runtime payment authority must not be declared in release config');
   if (!cfg?.vars || cfg.name !== 'jusspay' ||
-      cfg.vars.JBH_LIVE_CHARGES_APPROVED !== 'false' || cfg.vars.STRIPE_LIVE !== 'false') {
+      cfg.vars.JBH_LIVE_CHARGES_APPROVED !== 'false' || cfg.vars.STRIPE_LIVE !== 'false' ||
+      cfg.vars.PAYMENTS_ENABLED !== 'false') {
     throw new Error('Refusing to stamp unsafe production payment settings');
   }
   const preview = cfg.previews;
   if (!preview?.vars || preview.services ||
-      ['STRIPE_LIVE', 'JBH_ORDERS_ENABLED', 'JBH_STRIPE_LIVE',
+      ['STRIPE_LIVE', 'PAYMENTS_ENABLED', 'JBH_ORDERS_ENABLED', 'JBH_STRIPE_LIVE',
        'JBH_LIVE_CHARGES_APPROVED', 'JBH_PRIVATE_RECEIPTS_ENABLED']
         .some(key => preview.vars[key] !== 'false')) {
     throw new Error('Refusing to stamp unsafe preview configuration');
