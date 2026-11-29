@@ -1,0 +1,56 @@
+name: JussPay CI repair lane
+on:
+  workflow_run:
+    workflows: ["Verify JussPay"]
+    types: [completed]
+    branches: [main]
+permissions: {}
+concurrency:
+  group: jusspay-ci-repair-${{ github.event.workflow_run.id }}
+  cancel-in-progress: false
+jobs:
+  classify:
+    if: github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      retry: ${{ steps.route.outputs.retry }}
+      job-id: ${{ steps.route.outputs.job_id }}
+      run-id: ${{ steps.route.outputs.run_id }}
+      head: ${{ steps.route.outputs.head }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Classify exact failed CI
+        id: route
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/ci-repair-lane.mjs
+  retry-checkout:
+    if: needs.classify.outputs.retry == 'true'
+    needs: classify
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - name: Retry only the original failed verify job once
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FAILED_HEAD: ${{ needs.classify.outputs.head }}
+          JOB_ID: ${{ needs.classify.outputs.job-id }}
+          RUN_ID: ${{ needs.classify.outputs.run-id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$FAILED_HEAD" =~ ^[a-f0-9]{40}$ && "$JOB_ID" =~ ^[0-9]+$ && "$RUN_ID" =~ ^[0-9]+$ ]]
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" == "$FAILED_HEAD" ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" |
+            jq -e --arg head "$FAILED_HEAD" '.head_sha == $head and .run_attempt == 1 and .status == "completed" and .conclusion == "failure"' >/dev/null
+          gh api --method POST "repos/$GITHUB_REPOSITORY/actions/jobs/$JOB_ID/rerun" >/dev/null
