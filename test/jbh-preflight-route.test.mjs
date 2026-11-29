@@ -8,5 +8,5 @@ test('owner-only JBH preflight cannot create orders or call providers',async()=>
  const unauthorized=await worker.fetch(request(),env);assert.equal(unauthorized.status,401);
  const method=await worker.fetch(request({'x-jbh-owner-key':key},'POST'),env);assert.equal(method.status,405);
  const response=await worker.fetch(request({'x-jbh-owner-key':key}),env);assert.equal(response.status,503);
- const body=await response.json();assert.equal(body.ready,false);assert.equal(body.chargesCollected,false);assert.equal(body.orderDispatched,false);assert.ok(body.blockers.includes('live_approval_missing'));assert.ok(body.blockers.includes('catalog_empty'));
+ const body=await response.json();assert.equal(body.ready,false);assert.deepEqual(body.paymentStatus,{stripeMode:'live',legacyFlagRole:'deprecated_not_authority',liveAuthorizationVerified:false});assert.equal(body.chargesCollected,false);assert.equal(body.orderDispatched,false);assert.ok(body.blockers.includes('live_approval_missing'));assert.ok(body.blockers.includes('catalog_empty'));
 });
