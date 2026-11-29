@@ -1,4 +1,5 @@
 import { pathToFileURL } from 'node:url';
+import { readStableServing } from './cloudflare-serving-bindings.mjs';
 // Do not guess a storefront Worker name; the operator must identify its actual runtime.
 export function storefrontWorkerName(value){return typeof value==='string'&&/^[a-z0-9_][a-z0-9_-]{0,62}$/.test(value)?value:null;}
 export function checkRelease(core,store,sha,receiver=[]){
@@ -12,14 +13,21 @@ export function checkRelease(core,store,sha,receiver=[]){
 async function main(){
   const {CF_ACCOUNT_ID,CF_READ_TOKEN,EXPECTED_RELEASE_SHA,CF_STOREFRONT_WORKER}=process.env;
   if(!/^[a-f0-9]{32}$/.test(CF_ACCOUNT_ID||'')||!CF_READ_TOKEN||!/^[a-f0-9]{40}$/.test(EXPECTED_RELEASE_SHA||''))throw Error('Missing or invalid read-only verification configuration');
-  async function settings(name){const r=await fetch(`https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/workers/scripts/${name}/settings`,{headers:{Authorization:`Bearer ${CF_READ_TOKEN}`},signal:AbortSignal.timeout(15000)});if(!r.ok)throw Error(`Settings read failed: ${r.status}`);const j=await r.json();if(j.success!==true||!Array.isArray(j.result?.bindings))throw Error('Invalid settings response');return j.result.bindings;}
-  const core=await settings('jusspay');
-  let receiver=[],privateReceiverRead=false;
-  try{receiver=await settings('jbh-private-payment-control');privateReceiverRead=true;}catch{/* Receiver missing/unavailable: fail closed. */}
+  async function read(path){
+    const r=await fetch(`https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/workers/scripts/${path}`,{
+      headers:{Authorization:`Bearer ${CF_READ_TOKEN}`},redirect:'error',signal:AbortSignal.timeout(15000)
+    });
+    if(!r.ok)throw Error('Cloudflare read failed');
+    const j=await r.json();
+    if(j.success!==true)throw Error('Invalid Cloudflare response');
+    return j.result;
+  }
   const target=storefrontWorkerName(CF_STOREFRONT_WORKER);
-  let store=[],storefrontRead=false;
-  if(target){try{store=await settings(target);storefrontRead=true;}catch{/* Unavailable or unsupported runtime must fail closed. */}}
-  const receipt={...checkRelease(core,store,EXPECTED_RELEASE_SHA,receiver),storefrontRead,privateReceiverRead};
+  const serving=name=>name?readStableServing(read,name).catch(()=>null):null;
+  const [core,store,receiver]=await Promise.all([serving('jusspay'),serving(target),serving('jbh-private-payment-control')]);
+  const receipt={...checkRelease(core?.bindings||[],store?.bindings||[],EXPECTED_RELEASE_SHA,receiver?.bindings||[]),
+    bindingEvidence:'serving-version',coreRead:!!core,storefrontRead:!!store,privateReceiverRead:!!receiver,
+    coreVersionId:core?.versionId||null,storefrontVersionId:store?.versionId||null,privateReceiverVersionId:receiver?.versionId||null};
   console.log(JSON.stringify(receipt,null,2));if(!receipt.configurationComplete)process.exitCode=1;
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)main().catch(()=>{console.error('Release verification failed; no settings changed.');process.exitCode=1;});
