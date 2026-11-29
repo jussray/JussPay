@@ -312,6 +312,21 @@ export async function handleJbh(request,env){
       if(!ORDER_ID.test(id))fail(404,'not_found');
       return toBook(env,'/order',{id});
     }
+    // Explicit owner-only recovery. Never expire a session during a normal release or checkout.
+    const emergency=path.match(/^\/jbh\/emergency\/sessions\/(jbho_[0-9a-f-]{36})$/);
+    if(emergency){
+      await requireOwner(request,env);
+      if(request.method!=='GET'&&request.method!=='POST')return json({error:'method_not_allowed'},405);
+      if(!ORDER_ID.test(emergency[1]))fail(404,'not_found');
+      jbhReady(env,true);
+      if(!jbhLive(env)||env.JBH_LIVE_EMERGENCY_STATE!=='halt-v1')fail(409,'jbh_emergency_halt_required');
+      const expire=request.method==='POST';
+      if(expire){
+        const input=await jsonBody(request,1024);
+        if(input.confirmOrderId!==emergency[1]||Object.keys(input).length!==1)fail(400,'jbh_emergency_confirmation_required');
+      }
+      return toBook(env,'/emergency-session',{id:emergency[1],expire});
+    }
     if(path==='/jbh/catalog-export'){
       // Owner credential only: never return credentials, PII, or arbitrary catalog fields.
       await requireOwner(request,env);
@@ -370,6 +385,7 @@ export async function handleJbh(request,env){
         readOnly:true,
         configurationComplete:Object.values(checks).every(Boolean),
         founderChargesApproved:jbhFounderApproved(env),
+        effectiveAuthorityVerified:false,
         providerVerified:false,
         checks
       });
@@ -422,6 +438,7 @@ export class JbhOrderBook{
     }
     if(path==='/dispatched')return await this.dispatched(input.id,input.note);
     if(path==='/event')return await this.event(input.event);
+    if(path==='/emergency-session')return await this.emergencySession(input.id,input.expire);
     return json({error:'not_found'},404);
   }catch(e){return json({error:e.status?e.message:'internal_error'},e.status||500);}}
 
@@ -485,6 +502,32 @@ export class JbhOrderBook{
     await storage.put(`order:${id}`,{...order,sessionId:s.id,sessionUrl:s.url});
     await storage.put(`session:${s.id}`,id);
     return json({orderId:id,url:s.url});
+  }
+
+  async emergencySession(id,expire){
+    const env=this.env,storage=this.state.storage;
+    if(!jbhLive(env)||env.JBH_LIVE_EMERGENCY_STATE!=='halt-v1')fail(409,'jbh_emergency_halt_required');
+    if(!ORDER_ID.test(id||'')||typeof expire!=='boolean')fail(400,'invalid_emergency_request');
+    const order=await storage.get('order:'+id);
+    if(!order)fail(404,'not_found');
+    // Unknown provider outcomes are not reported as closed; preserve reconciliation.
+    if(!/^cs_live_[A-Za-z0-9_]+$/.test(order.sessionId||''))return json({orderId:id,eligible:false,providerVerified:false,reason:'session_unresolved',readOnly:!expire},expire?409:200);
+    await jbhAccount(env,false);
+    const path='checkout/sessions/'+encodeURIComponent(order.sessionId);
+    const session=await jbhStripe(env,path);
+    if(!reconcileSession(session,order,true))fail(409,'jbh_emergency_session_mismatch');
+    const eligible=order.status==='pending'&&session.status==='open'&&session.payment_status==='unpaid';
+    const result={orderId:id,eligible,providerVerified:true,sessionStatus:session.status,paymentStatus:session.payment_status,readOnly:!expire};
+    if(!expire)return json(result);
+    if(!eligible)return json({...result,expired:false},409);
+    // Explicit per-order action only; no bulk provider search, refund, or local paid-state mutation.
+    // Stripe rejects expiration if payment completed between the read and the request.
+    if(env.JBH_LIVE_EMERGENCY_STATE!=='halt-v1')fail(409,'jbh_emergency_halt_required');
+    const ended=await jbhStripe(env,path+'/expire','POST',{},'jbh-emergency-expire-'+id);
+    if(!reconcileSession(ended,order,true)||ended.status!=='expired'||ended.payment_status!=='unpaid')fail(502,'jbh_emergency_expiration_unverified');
+    await storage.put('emergency-expiration:'+id,{at:Date.now(),providerVerified:true});
+    // The signed provider webhook remains the source of order lifecycle transitions.
+    return json({...result,eligible:false,sessionStatus:'expired',expired:true,orderReconciliationPending:true});
   }
 
   async dispatched(id,note){

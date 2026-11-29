@@ -1,0 +1,16 @@
+# JBH emergency checkout recovery (code-only)
+Do not perform live operations as part of CI, deployment, or a routine build.
+An explicit halt is required before recovery. Independently deny the database authority
+and verify the active JussPay/private release identities; keep checkout disabled.
+The owner-only emergency session endpoint supports GET inspection and a separate
+explicit per-order POST confirmation. It reads Stripe using the JBH account only,
+checks exact order/session linkage and unpaid/open state, and refuses completed or
+mismatched sessions. No bulk cancellation, refunds, or supplier actions exist.
+An expired provider session still requires the signed webhook for order state.
+If the provider session ID is missing, or the provider call outcome is unknown,
+retain the order and reconcile the exact provider record manually. A successful
+expiration of one session is not proof that all outstanding sessions are closed.
+The dual historical rollback gap remains: do not restore either pre-gate version.
+Use independently controlled deployment permissions and a reviewed forward release.
+Before reopening, confirm the authority database, live provider, old session inventory,
+webhook continuity, and exact release identities. No approval is granted by this file.
