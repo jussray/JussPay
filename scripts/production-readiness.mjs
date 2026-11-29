@@ -1,3 +1,4 @@
+import { plans, PRODUCT_IDS } from '../src/worker.mjs';
 import { readStableServing } from './cloudflare-serving-bindings.mjs';
 // Read-only production control-plane checks. Never enable live payments from this report.
 const REQUIRED_API_PATHS=['health*','webhook*','portal*','entitlements*','jbh/*','subscriptions/*','truthweaver/*','orders/*','version*','catalog*','checkout*'];
@@ -9,7 +10,13 @@ const recurringApproved=list=>{
   if(!Array.isArray(list))return false;
   const b=list.filter(x=>x?.name==='APPROVED_PLANS');
   if(b.length!==1||b[0].type!=='plain_text')return false;
-  try{const o=JSON.parse(b[0].text);return o&&typeof o==='object'&&!Array.isArray(o)&&Object.values(o).length>0&&Object.values(o).every(p=>p?.approved===true);}catch{return false;}
+  try{
+    const catalog=plans({APPROVED_PLANS:b[0].text});
+    const entries=Object.entries(catalog);
+    // Match runtime catalog validation and require a published product mapping.
+    // Neither syntactically valid IDs nor this report establish Stripe readiness.
+    return entries.length>0&&entries.every(([id])=>Object.hasOwn(PRODUCT_IDS,id));
+  }catch{return false;}
 };
 export function auditJussPayProduction(input={}){
   const {core=[],site=[],auth=[],receiver=[],storefront=[],routes=[],deployed={}}=input;
@@ -27,7 +34,7 @@ export function auditJussPayProduction(input={}){
   add('core_billing_store_missing',has(core,'BILLING','durable_object_namespace'));
   add('beauty_order_store_missing',has(core,'JBH_ORDERS','durable_object_namespace'));
   add('private_receiver_service_missing',svc(core,'JBH_PRIVATE_WORKER','jbh-private-payment-control'));
-  add('release_sha_missing',Array.isArray(core)&&core.some(b=>b?.name==='RELEASE_SHA'&&b.type==='plain_text'&&/^[a-f0-9]{40}$/i.test(b.text||'')));
+  add('release_sha_missing',has(core,'RELEASE_SHA','plain_text')&&core.some(b=>b.name==='RELEASE_SHA'&&/^[a-f0-9]{40}$/i.test(b.text||'')));
   add('site_auth_service_missing',svc(site,'AUTH','jusspay-auth'));
   add('auth_provider_binding_missing',(has(auth,'PROMPTOS_GOOGLE_CLIENT_ID','plain_text')&&auth.some(b=>b.name==='PROMPTOS_GOOGLE_CLIENT_ID'&&b.text?.length>0))||(has(auth,'SUPABASE_URL','plain_text')&&cred(auth,'SUPABASE_API_KEY')));
   add('subscription_mode_disabled',flag(core,'STRIPE_LIVE'));
@@ -37,7 +44,7 @@ export function auditJussPayProduction(input={}){
   add('subscription_app_origin_missing',flag(core,'APP_ORIGIN','https://jusspay.jussco.company'));
   add('subscription_stripe_key_missing',cred(core,'STRIPE_SECRET_KEY'));
   add('subscription_webhook_key_missing',cred(core,'STRIPE_WEBHOOK_SECRET'));
-  add('subscription_api_version_missing',cred(core,'STRIPE_API_VERSION')||has(core,'STRIPE_API_VERSION','plain_text'));
+  add('subscription_api_version_missing',cred(core,'STRIPE_API_VERSION')||(has(core,'STRIPE_API_VERSION','plain_text')&&core.some(b=>b.name==='STRIPE_API_VERSION'&&typeof b.text==='string'&&b.text.trim().length>0)));
   add('beauty_orders_disabled',flag(core,'JBH_ORDERS_ENABLED'));
   add('beauty_mode_disabled',flag(core,'JBH_STRIPE_LIVE'));
   add('beauty_legacy_approval_not_disabled',flag(core,'JBH_LIVE_CHARGES_APPROVED','false'));
@@ -69,7 +76,13 @@ export function auditJussPayProduction(input={}){
   add('storefront_approved_offers_missing',cred(storefront,'JBH_STRIPE_APPROVED_OFFERS'));
   add('storefront_commerce_mode_missing',cred(storefront,'JBH_STRIPE_COMMERCE_MODE'));
   const blockers=Object.entries(checks).filter(([,ok])=>!ok).map(([id])=>id);
-  const subscriptionConfigurationReady=!Object.entries(checks).some(([id,ok])=>!ok&&(id.startsWith('subscription_')||['core_auth_service_missing','core_billing_store_missing','auth_provider_binding_missing','site_auth_service_missing'].includes(id)));
+  const subscriptionDependencies=new Set([
+    'public_worker_deployed','payment_worker_deployed','auth_worker_deployed',
+    'public_route_misconfigured','release_sha_missing',
+    'core_auth_service_missing','core_billing_store_missing','auth_provider_binding_missing','site_auth_service_missing',
+    ...['health','webhook','portal','entitlements','version','catalog','checkout'].map(path=>'api_route_'+path+'_misconfigured')
+  ]);
+  const subscriptionConfigurationReady=!Object.entries(checks).some(([id,ok])=>!ok&&(id.startsWith('subscription_')||subscriptionDependencies.has(id)));
   const beautyConfigurationReady=!Object.entries(checks).some(([id,ok])=>!ok&&(/^(beauty_|private_receiver_|storefront_)/.test(id)));
   return {schema:'jusspay/production-readiness@v1',readOnly:true,configurationReady:blockers.length===0,subscriptionConfigurationReady,beautyConfigurationReady,checks,blockers,billingStatusVerified:false,providerVerified:false,customerCheckoutVerified:false,supplierHandoffVerified:false,effectiveAuthorityVerified:false,taxPolicyVerified:false,liveChargingVerified:false};
 }
