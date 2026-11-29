@@ -1,4 +1,4 @@
-import {handleBilling,publicAuthConfig} from './billing.mjs';
+import {handleBilling,publicAuthConfig,accessMode,accessAuthorization} from './billing.mjs';
 // JussPay public presentation only. Never proxy checkout or private APIs.
 const HEADERS = Object.freeze({
   'x-content-type-options': 'nosniff',
@@ -15,7 +15,7 @@ const sessionJson=(body,status=200,extra={})=>Response.json(body,{status,headers
 }});
 async function accountSession(request,env){
   if(request.method!=='GET')return sessionJson({error:'method_not_allowed'},405,{allow:'GET'});
-  const authorization=request.headers.get('authorization');
+  const authorization=accessMode(env)?accessAuthorization(request):request.headers.get('authorization');
   if(!authorization?.startsWith('Bearer ')||authorization.length>8192||!authorization.slice(7).trim())return sessionJson({error:'authentication_required'},401);
   if(!env.AUTH)return sessionJson({error:'authentication_unavailable'},503);
   try{
@@ -37,11 +37,13 @@ export default {
   async fetch(request, env) {
     const path = new URL(request.url).pathname;
     if(path==='/account/session')return accountSession(request,env);
-    const enabled=env.SITE_BILLING_MODE==='sandbox'&&Boolean(env.BILLING_API);
+    const enabled=env.SITE_BILLING_MODE==='sandbox'&&Boolean(env.BILLING_API)&&[undefined,'supabase','cloudflare-access'].includes(env.SITE_AUTH_MODE);
     if(path.startsWith('/api/account/'))return handleBilling(request,env);
     if(enabled&&['/account','/account.js'].includes(path)){
       if(!['GET','HEAD'].includes(request.method))return new Response(null,{status:405,headers:{allow:'GET, HEAD'}});
-      const config=publicAuthConfig(env), asset=await env.ASSETS.fetch(new Request(new URL(path==='/account'?'/account.html':'/account.js',request.url)));
+      const access=accessMode(env), config=publicAuthConfig(env);
+      const assetPath=access?(path==='/account'?'/account-access.html':'/account-access.js'):(path==='/account'?'/account.html':'/account.js');
+      const asset=await env.ASSETS.fetch(new Request(new URL(assetPath,request.url)));
       const headers=new Headers(asset.headers);
       for(const [key,value] of Object.entries(HEADERS))headers.set(key,value);
       headers.set('cache-control','no-store');headers.set('x-robots-tag','noindex');
