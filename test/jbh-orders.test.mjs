@@ -25,6 +25,8 @@ function jbhEnv(overrides={}){
     JBH_STRIPE_API_VERSION:'test-only',JBH_TEST_ACCOUNT_ID:'acct_1TestJbhSandbox',JBH_STOREFRONT_KEY:STOREFRONT_KEY,JBH_OWNER_KEY:OWNER_KEY,
     JBH_STOREFRONT_ORIGIN:'https://jussbeautifulhair.com',JBH_CATALOG:JSON.stringify(CATALOG),
     JBH_SHIPPING:JSON.stringify({standard:800,express:1500,freeStandardOver:7000}),
+    JBH_JUSSPAY_RECEIPTS_ENABLED:'true',JBH_JUSSPAY_RECEIPT_SECRET:'r'.repeat(40),
+    JBH_PRIVATE_WORKER:{fetch:async()=>new Response('{}',{status:200})},
     STRIPE_FETCH:async(url,init={})=>{
       const u=String(url).replace('https://api.stripe.com/v1/','');calls.push({path:u,method:init.method||'GET',headers:init.headers,body:init.body?Object.fromEntries(init.body):null});
       if(u==='account')return Response.json({id:env.__accountId||(env.JBH_STRIPE_LIVE==='true'?JBH_LIVE_ACCOUNT:'acct_1TestJbhSandbox'),charges_enabled:true,details_submitted:true});
@@ -395,6 +397,14 @@ test('an oversized webhook body without Content-Length is refused before bufferi
   assert.equal(r.status,413);
 });
 
+
+test('sandbox checkout fails closed until the private receipt contract is configured',async()=>{
+  const missing=jbhEnv({JBH_JUSSPAY_RECEIPTS_ENABLED:undefined,JBH_JUSSPAY_RECEIPT_SECRET:undefined,JBH_PRIVATE_WORKER:undefined});
+  const blocked=await worker.fetch(post('/jbh/checkout',{items:[{sku:'JBH-BS-14',quantity:1}]},{...sf,'x-jbh-checkout-mode':'sandbox'}),missing.env);
+  assert.equal(blocked.status,503);
+  assert.equal((await blocked.json()).error,'jbh_private_receipt_not_configured');
+  assert.equal(missing.calls.length,0,'no Stripe call before private receipt configuration');
+});
 
 test('private sandbox receipt is signed, retryable and sent only once after verified payment',async()=>{
   const deliveries=[];
