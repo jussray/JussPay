@@ -5,14 +5,18 @@ const accountId='a'.repeat(32),zoneId='b'.repeat(32);
 
 test('read-only Cloudflare scan aggregates five Workers and routes without returning credentials',async()=>{
   const paths=[];
+  const versionId='22222222-2222-4222-8222-222222222222', deploymentId='11111111-1111-4111-8111-111111111111';
   const response=await fetchJussPayProduction({accountId,zoneId,token:'test-token-only',fetchImpl:async (url,options)=>{
     assert.equal(options.redirect,'error');
     assert.equal(options.headers.authorization,'Bearer test-token-only');
     paths.push(url);
-    const result=url.endsWith('/settings')?{bindings:[{name:'EXAMPLE_SECRET',type:'secret_text'},{name:'JBH_LIVE_CHARGES_APPROVED',type:'plain_text',text:'false'}]}:url.endsWith('/workers/routes')?[]:{deployments:[{id:'a'}]};
+    const path=new URL(url).pathname;
+    assert.ok(!path.endsWith('/settings'));
+    const result=path.endsWith('/versions/'+versionId)?{id:versionId,resources:{bindings:[{name:'EXAMPLE_SECRET',type:'secret_text'},{name:'JBH_LIVE_CHARGES_APPROVED',type:'plain_text',text:'false'}]}}:path.endsWith('/workers/routes')?[]:{deployments:[{id:deploymentId,versions:[{version_id:versionId,percentage:100}]}]};
     return Response.json({success:true,result});
   }});
-  assert.equal(paths.length,11);
+  assert.equal(paths.length,16);
+  assert.equal(response.servingWorkers.jusspay.versionId,versionId);
   assert.equal(response.readOnly,true);
   assert.equal(response.configurationReady,false);
   assert.ok(response.blockers.includes('beauty_founder_approval_binding_missing'));
