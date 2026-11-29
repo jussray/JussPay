@@ -15,4 +15,6 @@ Use independently controlled deployment permissions and a reviewed forward relea
 Before reopening, confirm the authority database, live provider, old session inventory,
 webhook continuity, and exact release identities. No approval is granted by this file.
 
-The v2 protocol requires a fresh nonce and exact core release identity on every signed authority probe. The receiver checks the approved core/receiver pair independently. Historical v1 and mixed versions fail closed. Every new release requires independent review of the new pair. Simultaneous rollback to two pre-gate versions still requires independent deployment restrictions.
+The v3 protocol requires a fresh nonce and exact core release identity on every signed authority probe. The receiver checks the approved core/receiver pair independently. Historical v1/v2 and mixed versions fail closed. Every new release requires independent review of the new pair. Simultaneous rollback to two pre-gate versions still requires independent deployment restrictions.
+
+The readiness response carries `x-jbh-response-signature`, a lowercase hex HMAC-SHA256 over `jbh-readiness-response@v3` followed by a newline and the exact JSON response bytes, using the separate live receipt secret. The core verifies the MAC before parsing and checks the fresh nonce, exact core SHA, and receiver SHA format. Older unsigned readiness responses cannot authorize checkout. Paid receipt v1 remains unchanged.

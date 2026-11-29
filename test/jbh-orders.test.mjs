@@ -456,6 +456,13 @@ test('signed refund hold is forwarded and replay does not duplicate a delivered 
 
 
 // Live-mode behavior is tested only with fake provider responses. No real Stripe calls.
+async function signedReadinessFixture(probe,secret='live-fixture-'+ 'r'.repeat(40)){
+  const body={schema:probe.schema,livemode:true,configured:true,checkoutAuthority:'approved-v3',coreReleaseSha:probe.coreReleaseSha,nonce:probe.nonce,releaseSha:'a'.repeat(40)};
+  const raw=JSON.stringify(body),enc=new TextEncoder();
+  const key=await crypto.subtle.importKey('raw',enc.encode(secret),{name:'HMAC',hash:'SHA-256'},false,['sign']);
+  const sig=[...new Uint8Array(await crypto.subtle.sign('HMAC',key,enc.encode('jbh-readiness-response@v3\n'+raw)))].map(x=>x.toString(16).padStart(2,'0')).join('');
+  return new Response(raw,{headers:{'content-type':'application/json','x-jbh-response-signature':sig}});
+}
 const liveEnv=(overrides={})=>jbhEnv({
   RELEASE_SHA:'b'.repeat(40),
   JBH_PRIVATE_LIVE_RECEIPTS_ENABLED:'true',
@@ -475,7 +482,7 @@ const liveEnv=(overrides={})=>jbhEnv({
     if(path==='/internal/jusspay/live/readiness'){
       const probe=await request.json();
       if(overrides.__privateReadinessResponse)return overrides.__privateReadinessResponse(probe);
-      return Response.json({schema:'jbh-private/jusspay-live-readiness@v2',livemode:true,configured:true,checkoutAuthority:'approved-v2',coreReleaseSha:probe.coreReleaseSha,nonce:probe.nonce,releaseSha:'a'.repeat(40)});
+      return signedReadinessFixture(probe,overrides.JBH_PRIVATE_LIVE_RECEIPT_SECRET);
     }
     if(overrides.JBH_PRIVATE_WORKER?.fetch)return overrides.JBH_PRIVATE_WORKER.fetch(request);
     const p=await request.json();
@@ -1033,14 +1040,19 @@ test('emergency recovery preserves completed sessions and denies mismatched prov
 });
 
 test('live checkout rejects stale, mismatched and historical authority responses before Stripe',async()=>{
-  const valid=probe=>({schema:probe.schema,livemode:true,configured:true,checkoutAuthority:'approved-v2',coreReleaseSha:probe.coreReleaseSha,nonce:probe.nonce,releaseSha:'a'.repeat(40)});
+  const valid=probe=>({schema:probe.schema,livemode:true,configured:true,checkoutAuthority:'approved-v3',coreReleaseSha:probe.coreReleaseSha,nonce:probe.nonce,releaseSha:'a'.repeat(40)});
   for(const override of [
     {RELEASE_SHA:undefined},{RELEASE_SHA:'bad'},
     {__privateReadinessResponse:probe=>Response.json({...valid(probe),nonce:'stale'})},
     {__privateReadinessResponse:probe=>Response.json({...valid(probe),coreReleaseSha:'c'.repeat(40)})},
     {__privateReadinessResponse:probe=>Response.json({...valid(probe),releaseSha:'bad'})},
     {__privateReadinessResponse:probe=>Response.json({...valid(probe),schema:'jbh-private/jusspay-live-readiness@v1',checkoutAuthority:'approved-v1'})},
-    {__privateReadinessResponse:()=>new Response('{}',{status:503})}
+    {__privateReadinessResponse:()=>new Response('{}',{status:503})},
+    {__privateReadinessResponse:probe=>Response.json(valid(probe))},
+    {__privateReadinessResponse:probe=>Response.json(valid(probe),{headers:{'x-jbh-response-signature':'0'.repeat(64)}})},
+    {__privateReadinessResponse:probe=>signedReadinessFixture(probe,'wrong-key-'.repeat(4))},
+    {__privateReadinessResponse:()=>{throw new Error('receiver offline');}},
+    {__privateReadinessResponse:probe=>Response.json({...valid(probe),schema:'jbh-private/jusspay-live-readiness@v2',checkoutAuthority:'approved-v2'})}
   ]){
     const h=liveEnv({JBH_CATALOG:JSON.stringify({'BRAZ-SEW-BW-10-12-14':CATALOG['BRAZ-SEW-BW-10-12-14']}),...override});
     const r=await worker.fetch(post('/jbh/checkout',{items:[{sku:'BRAZ-SEW-BW-10-12-14',quantity:1}]},{...sf,'x-jbh-checkout-mode':'live'}),h.env);
@@ -1051,7 +1063,7 @@ test('live authority is bound to a fresh nonce on every check',async()=>{
   const probes=[];
   const h=liveEnv({__privateReadinessResponse:probe=>{
     probes.push(probe);
-    return Response.json({schema:probe.schema,livemode:true,configured:true,checkoutAuthority:'approved-v2',coreReleaseSha:probe.coreReleaseSha,nonce:probe.nonce,releaseSha:'a'.repeat(40)});
+    return signedReadinessFixture(probe);
   }});
   const r=await worker.fetch(post('/jbh/checkout',{items:[{sku:'BRAZ-SEW-BW-10-12-14',quantity:1}]},{...sf,'x-jbh-checkout-mode':'live'}),h.env);
   assert.equal(r.status,200);assert.ok(probes.length>=2);
