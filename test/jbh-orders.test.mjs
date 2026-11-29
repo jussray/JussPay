@@ -457,6 +457,7 @@ test('signed refund hold is forwarded and replay does not duplicate a delivered 
 
 // Live-mode behavior is tested only with fake provider responses. No real Stripe calls.
 const liveEnv=(overrides={})=>jbhEnv({
+  RELEASE_SHA:'b'.repeat(40),
   JBH_PRIVATE_LIVE_RECEIPTS_ENABLED:'true',
   JBH_PRIVATE_LIVE_RECEIPT_SECRET:'live-fixture-'+ 'r'.repeat(40),
   JBH_STRIPE_LIVE:'true',JBH_STRIPE_SECRET_KEY:'sk_live_FAKE',
@@ -472,8 +473,9 @@ const liveEnv=(overrides={})=>jbhEnv({
   JBH_PRIVATE_WORKER:overrides.JBH_PRIVATE_WORKER===null?null:{fetch:async request=>{
     const path=new URL(request.url).pathname;
     if(path==='/internal/jusspay/live/readiness'){
-      if(overrides.__privateReadinessResponse)return overrides.__privateReadinessResponse();
-      return Response.json({schema:'jbh-private/jusspay-live-readiness@v1',livemode:true,configured:true,checkoutAuthority:'approved-v1',releaseSha:'a'.repeat(40)});
+      const probe=await request.json();
+      if(overrides.__privateReadinessResponse)return overrides.__privateReadinessResponse(probe);
+      return Response.json({schema:'jbh-private/jusspay-live-readiness@v2',livemode:true,configured:true,checkoutAuthority:'approved-v2',coreReleaseSha:probe.coreReleaseSha,nonce:probe.nonce,releaseSha:'a'.repeat(40)});
     }
     if(overrides.JBH_PRIVATE_WORKER?.fetch)return overrides.JBH_PRIVATE_WORKER.fetch(request);
     const p=await request.json();
@@ -1028,4 +1030,31 @@ test('emergency recovery preserves completed sessions and denies mismatched prov
   h.sessions.get(sessionId).metadata.jbh_order_id='wrong';
   assert.equal((await worker.fetch(post(path,{confirmOrderId:orderId},owner),h.env)).status,409);
   assert.equal(h.calls.filter(x=>x.path.endsWith('/expire')).length,0);
+});
+
+test('live checkout rejects stale, mismatched and historical authority responses before Stripe',async()=>{
+  const valid=probe=>({schema:probe.schema,livemode:true,configured:true,checkoutAuthority:'approved-v2',coreReleaseSha:probe.coreReleaseSha,nonce:probe.nonce,releaseSha:'a'.repeat(40)});
+  for(const override of [
+    {RELEASE_SHA:undefined},{RELEASE_SHA:'bad'},
+    {__privateReadinessResponse:probe=>Response.json({...valid(probe),nonce:'stale'})},
+    {__privateReadinessResponse:probe=>Response.json({...valid(probe),coreReleaseSha:'c'.repeat(40)})},
+    {__privateReadinessResponse:probe=>Response.json({...valid(probe),releaseSha:'bad'})},
+    {__privateReadinessResponse:probe=>Response.json({...valid(probe),schema:'jbh-private/jusspay-live-readiness@v1',checkoutAuthority:'approved-v1'})},
+    {__privateReadinessResponse:()=>new Response('{}',{status:503})}
+  ]){
+    const h=liveEnv({JBH_CATALOG:JSON.stringify({'BRAZ-SEW-BW-10-12-14':CATALOG['BRAZ-SEW-BW-10-12-14']}),...override});
+    const r=await worker.fetch(post('/jbh/checkout',{items:[{sku:'BRAZ-SEW-BW-10-12-14',quantity:1}]},{...sf,'x-jbh-checkout-mode':'live'}),h.env);
+    assert.equal(r.status,503);assert.equal((await r.json()).error,'jbh_private_receipt_unavailable');assert.equal(h.calls.length,0);
+  }
+});
+test('live authority is bound to a fresh nonce on every check',async()=>{
+  const probes=[];
+  const h=liveEnv({__privateReadinessResponse:probe=>{
+    probes.push(probe);
+    return Response.json({schema:probe.schema,livemode:true,configured:true,checkoutAuthority:'approved-v2',coreReleaseSha:probe.coreReleaseSha,nonce:probe.nonce,releaseSha:'a'.repeat(40)});
+  }});
+  const r=await worker.fetch(post('/jbh/checkout',{items:[{sku:'BRAZ-SEW-BW-10-12-14',quantity:1}]},{...sf,'x-jbh-checkout-mode':'live'}),h.env);
+  assert.equal(r.status,200);assert.ok(probes.length>=2);
+  assert.equal(new Set(probes.map(p=>p.nonce)).size,probes.length);
+  assert.ok(probes.every(p=>p.coreReleaseSha===h.env.RELEASE_SHA));
 });
