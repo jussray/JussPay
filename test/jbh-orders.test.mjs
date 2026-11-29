@@ -42,6 +42,11 @@ function jbhEnv(overrides={}){
         sessions.set(id,{id,object:'checkout.session',mode:'payment',livemode:live,currency:'usd',client_reference_id:b.client_reference_id,metadata:{jbh_order_id:b['metadata[jbh_order_id]']},amount_subtotal:subtotal,amount_total:subtotal+shipping,total_details:{amount_shipping:shipping},payment_status:'unpaid',status:'open',url:`https://checkout.stripe.com/c/pay/${id}`});
         return Response.json(sessions.get(id));
       }
+      if(u.endsWith('/expire')&&u.startsWith('checkout/sessions/')&&init.method==='POST'){
+        const s=sessions.get(decodeURIComponent(u.split('/')[2]));
+        if(!s||s.status!=='open'||s.payment_status!=='unpaid')return new Response('{}',{status:400});
+        s.status='expired';s.url=null;return Response.json(s);
+      }
       if(u.startsWith('checkout/sessions/'))return Response.json(sessions.get(decodeURIComponent(u.split('/')[2])));
       if(u.startsWith('charges/'))return Response.json({...charge,payment_intent:env.JBH_STRIPE_LIVE==='true'?'pi_live_1':'pi_test_1',livemode:env.JBH_STRIPE_LIVE==='true'});
       if(u.startsWith('payment_intents/'))return intents.has(u.split('/')[1])?Response.json(intents.get(u.split('/')[1])):new Response('{}',{status:404});
@@ -97,13 +102,13 @@ test('health requires a matching storefront secret and never opens a payment ses
 });
 
 test('health refuses live checkout without approval and the exact Beauty Co account',async()=>{
-  const h=liveEnv({JBH_LIVE_CHARGES_APPROVED:'false',
+  const h=liveEnv({JBH_FOUNDER_LIVE_APPROVAL:undefined,
     JBH_CATALOG:JSON.stringify({'BRAZ-SEW-BW-10-12-14':CATALOG['BRAZ-SEW-BW-10-12-14']})});
   const held=await worker.fetch(get('/jbh/health',sf),h.env);
   assert.equal(held.status,503);
   assert.equal((await held.json()).error,'jbh_live_not_approved');
   assert.equal(h.calls.length,0);
-  h.env.JBH_LIVE_CHARGES_APPROVED='true';
+  h.env.JBH_FOUNDER_LIVE_APPROVAL='approved-v1';
   const ready=await worker.fetch(get('/jbh/health',sf),h.env);
   assert.equal(ready.status,200);
   assert.deepEqual(await ready.json(),{ready:true,mode:'live',chargesEnabled:true});
@@ -455,7 +460,7 @@ const liveEnv=(overrides={})=>jbhEnv({
   JBH_PRIVATE_LIVE_RECEIPTS_ENABLED:'true',
   JBH_PRIVATE_LIVE_RECEIPT_SECRET:'live-fixture-'+ 'r'.repeat(40),
   JBH_STRIPE_LIVE:'true',JBH_STRIPE_SECRET_KEY:'sk_live_FAKE',
-  JBH_LIVE_CHARGES_APPROVED:'true',
+  JBH_FOUNDER_LIVE_APPROVAL:'approved-v1',JBH_LIVE_EMERGENCY_STATE:'clear-v1',
   // Fake receipts exist only in the test provider harness, never production.
   JBH_VENDOR_SALES_AUTHORITY:JSON.stringify({
     'dropship-beauty':{enabled:true,mode:'verified-owner-handoff',
@@ -468,7 +473,7 @@ const liveEnv=(overrides={})=>jbhEnv({
     const path=new URL(request.url).pathname;
     if(path==='/internal/jusspay/live/readiness'){
       if(overrides.__privateReadinessResponse)return overrides.__privateReadinessResponse();
-      return Response.json({schema:'jbh-private/jusspay-live-readiness@v1',livemode:true,configured:true,releaseSha:'a'.repeat(40)});
+      return Response.json({schema:'jbh-private/jusspay-live-readiness@v1',livemode:true,configured:true,checkoutAuthority:'approved-v1',releaseSha:'a'.repeat(40)});
     }
     if(overrides.JBH_PRIVATE_WORKER?.fetch)return overrides.JBH_PRIVATE_WORKER.fetch(request);
     const p=await request.json();
@@ -555,7 +560,7 @@ test('live vendor authority fails closed before contacting Stripe on unverified 
 });
 
 test('live checkout is disabled independently until the founder approval switch is set',async()=>{
-  const h=liveEnv({JBH_LIVE_CHARGES_APPROVED:'false'});
+  const h=liveEnv({JBH_FOUNDER_LIVE_APPROVAL:undefined});
   const r=await worker.fetch(post('/jbh/checkout',{items:[{sku:'JBH-BS-14',quantity:1}]},{...sf,'x-jbh-checkout-mode':h.env.JBH_STRIPE_LIVE==='true'?'live':'sandbox'}),h.env);
   assert.equal(r.status,503);assert.equal((await r.json()).error,'jbh_live_not_approved');
   assert.equal(h.calls.length,0,'approval failure must precede provider calls');
@@ -592,7 +597,7 @@ test('live provider readback refuses a mismatched test session and leaves order 
 
 test('revoking checkout approval does not drop webhooks for previously created live orders',async()=>{
   const h=liveEnv();const {orderId,sessionId}=await paidOrder(h);
-  h.env.JBH_LIVE_CHARGES_APPROVED='false';
+  h.env.JBH_LIVE_EMERGENCY_STATE='halt-v1';
   const r=await worker.fetch(await signed({...completed('evt_live_after_pause',sessionId),livemode:true}),h.env);
   assert.deepEqual(await r.json(),{received:true});
   assert.equal(await orderStatus(h,orderId),'paid');
@@ -663,7 +668,7 @@ test('live checkout and health refuse an inaccessible owner fulfillment queue be
 
 test('owner launch preflight reports configuration without opening a payment session',async()=>{
   const sku='BRAZ-SEW-BW-10-12-14';
-  const h=liveEnv({JBH_LIVE_CHARGES_APPROVED:'false',JBH_CATALOG:JSON.stringify({[sku]:CATALOG[sku]})});
+  const h=liveEnv({JBH_FOUNDER_LIVE_APPROVAL:undefined,JBH_CATALOG:JSON.stringify({[sku]:CATALOG[sku]})});
   const r=await worker.fetch(get('/jbh/launch-readiness',{'x-jbh-owner-key':OWNER_KEY}),h.env);
   assert.equal(r.status,200);
   const body=await r.json();
@@ -963,4 +968,64 @@ test('a changed Price ID cannot reuse the original request idempotency key',asyn
   h.env.JBH_STRIPE_PRICE_MAP=JSON.stringify({[sku]:{priceId:'price_changed',productId}});
   assert.equal((await worker.fetch(post('/jbh/checkout',body,headers),h.env)).status,409);
   assert.equal(h.calls.filter(c=>c.path==='checkout/sessions').length,1);
+});
+
+test('emergency stop blocks fresh storefront and internal checkout before provider or storage',async()=>{
+  const h=liveEnv({JBH_LIVE_EMERGENCY_STATE:'halt-v1'});
+  const requestId=crypto.randomUUID();
+  const storefront=await worker.fetch(post('/jbh/checkout',{requestId,items:[{sku:'BRAZ-SEW-BW-10-12-14',quantity:1}]},{...sf,'x-jbh-checkout-mode':'live'}),h.env);
+  const internal=await h.book.fetch(new Request('https://internal/checkout',{method:'POST',body:JSON.stringify({requestId,expectedMode:'live',priced:{}})}));
+  for(const response of [storefront,internal]){
+    assert.equal(response.status,503);
+    assert.equal((await response.json()).error,'jbh_live_not_approved');
+  }
+  assert.equal(h.calls.length,0);
+  assert.equal((await h.book.state.storage.list({prefix:''})).size,0);
+});
+
+
+test('historical receipt-only readiness cannot confer checkout authority',async()=>{
+  const h=liveEnv({JBH_CATALOG:JSON.stringify({'BRAZ-SEW-BW-10-12-14':CATALOG['BRAZ-SEW-BW-10-12-14']}),__privateReadinessResponse:()=>Response.json({schema:'jbh-private/jusspay-live-readiness@v1',livemode:true,configured:true,releaseSha:'a'.repeat(40)})});
+  const requestId=crypto.randomUUID();
+  const responses=[await worker.fetch(get('/jbh/health',sf),h.env),await worker.fetch(post('/jbh/checkout',{requestId,items:[{sku:'BRAZ-SEW-BW-10-12-14',quantity:1}]},{...sf,'x-jbh-checkout-mode':'live'}),h.env),await h.book.fetch(new Request('https://internal/checkout',{method:'POST',body:JSON.stringify({requestId,expectedMode:'live',priced:{}})}))];
+  for(const response of responses){assert.equal(response.status,503);assert.equal((await response.json()).error,'jbh_private_receipt_unavailable');}
+  assert.equal(h.calls.length,0);
+  assert.equal((await h.book.state.storage.list({prefix:''})).size,0);
+});
+
+test('emergency recovery is owner-only, explicitly halted, read-only until confirmed, and scoped to unpaid JBH sessions',async()=>{
+  const h=liveEnv();
+  const created=await worker.fetch(post('/jbh/checkout',{items:[{sku:'BRAZ-SEW-BW-10-12-14',quantity:1}]},{...sf,'x-jbh-checkout-mode':'live'}),h.env);
+  assert.equal(created.status,200);
+  const {orderId}=await created.json(), path='/jbh/emergency/sessions/'+orderId, owner={'x-jbh-owner-key':OWNER_KEY};
+  h.env.JBH_OWNER_BRIDGE_KEY='bridge-'+ 'a'.repeat(40);
+  assert.equal((await worker.fetch(get(path,owner),h.env)).status,409);
+  h.env.JBH_LIVE_EMERGENCY_STATE='halt-v1';
+  assert.equal((await worker.fetch(get(path,sf),h.env)).status,401);
+  assert.equal((await worker.fetch(get(path,{'x-jbh-owner-key':h.env.JBH_OWNER_BRIDGE_KEY}),h.env)).status,401);
+  const inspect=await worker.fetch(get(path,owner),h.env);
+  assert.equal(inspect.status,200);
+  const report=await inspect.json();assert.equal(report.readOnly,true);assert.equal(report.eligible,true);
+  assert.ok(!JSON.stringify(report).includes('checkout.stripe.com'));
+  assert.equal((await worker.fetch(post(path,{confirmOrderId:'wrong'},owner),h.env)).status,400);
+  assert.equal(h.calls.filter(x=>x.path.endsWith('/expire')).length,0);
+  const done=await worker.fetch(post(path,{confirmOrderId:orderId},owner),h.env);
+  assert.equal(done.status,200);assert.equal((await done.json()).expired,true);
+  assert.equal(h.calls.filter(x=>x.path.endsWith('/expire')).length,1);
+  assert.equal(await orderStatus(h,orderId),'pending');
+  assert.equal((await worker.fetch(post(path,{confirmOrderId:orderId},owner),h.env)).status,409);
+  assert.equal(h.calls.filter(x=>x.path.endsWith('/expire')).length,1);
+  const sid=[...h.sessions.keys()][0];
+  const event={...completed('evt_emergency_expired',sid),type:'checkout.session.expired',livemode:true};
+  assert.equal((await worker.fetch(await signed(event),h.env)).status,200);
+  assert.equal(await orderStatus(h,orderId),'expired');
+});
+test('emergency recovery preserves completed sessions and denies mismatched provider evidence',async()=>{
+  const h=liveEnv(),{orderId,sessionId}=await paidOrder(h);
+  h.env.JBH_LIVE_EMERGENCY_STATE='halt-v1';
+  const path='/jbh/emergency/sessions/'+orderId,owner={'x-jbh-owner-key':OWNER_KEY};
+  assert.equal((await worker.fetch(post(path,{confirmOrderId:orderId},owner),h.env)).status,409);
+  h.sessions.get(sessionId).metadata.jbh_order_id='wrong';
+  assert.equal((await worker.fetch(post(path,{confirmOrderId:orderId},owner),h.env)).status,409);
+  assert.equal(h.calls.filter(x=>x.path.endsWith('/expire')).length,0);
 });
