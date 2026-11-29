@@ -47,3 +47,15 @@ test('session is read-only and never accessible through ambient cookies',async()
  assert.equal((await worker.fetch(new Request('https://jusspay.jussco.company/account/session',{method:'POST'}),envFor({}))).status,405);
  assert.equal((await worker.fetch(request({cookie:'session=founder'}),envFor({}))).status,401);
 });
+
+test('sandbox billing bridge remains isolated from the read-only founder session probe', async()=>{
+ const env={...envFor({subject:customer,audience:'jusspay',expiresAt:expiry()}),SITE_BILLING_MODE:'sandbox',BILLING_API:{fetch:async request=>Response.json({path:new URL(request.url).pathname})}};
+ const s=await worker.fetch(request({authorization:'Bearer customer'}),env);
+ assert.equal(s.status,200);
+ assert.deepEqual(await s.json(),{authenticated:true,role:'customer'});
+ const bridge=await worker.fetch(new Request('https://jusspay.jussco.company/api/account/catalog'),env);
+ assert.equal(bridge.status,200);
+ assert.deepEqual(await bridge.json(),{path:'/site-sandbox/catalog'});
+ const forbidden=await worker.fetch(new Request('https://jusspay.jussco.company/account/session',{method:'POST',headers:{authorization:'Bearer customer'}}),env);
+ assert.equal(forbidden.status,405);
+});

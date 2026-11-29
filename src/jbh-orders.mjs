@@ -11,6 +11,7 @@
 import {verifySignature,digest,stripe,json,fail,boundedText} from './worker.mjs';
 import {jbhVendorAdapters,liveVendorAuthority,vendorOwnerPlan} from './jbh-vendor-adapters.mjs';
 import {jbhConfigurationReview} from './jbh-preflight.mjs';
+import {jbhFounderApproved} from './jbh-live-policy.mjs';
 
 // Juss Ray Beauty Co is the only permitted live merchant. Sandbox retains its own
 // account ID and never shares the live order book.
@@ -89,6 +90,13 @@ function persistentPriceMap(env,catalog){
   return map;
 }
 
+const validTaxCode=code=>typeof code==='string'&&/^txcd_[0-9]{8}$/.test(code);
+function automaticTaxEnabled(env){
+  const value=env.JBH_AUTOMATIC_TAX_ENABLED;
+  if(value===undefined||value==='false')return false;
+  if(value!=='true')fail(503,'jbh_tax_configuration_invalid');
+  return true;
+}
 async function verifyPersistentPrices(env,items){
   for(const x of items){
     if(!x.stripePriceId)continue;
@@ -99,11 +107,18 @@ async function verifyPersistentPrices(env,items){
       p.type!=='one_time'||p.billing_scheme!=='per_unit'||p.currency!=='usd'||p.unit_amount!==x.unitAmount||
       p.lookup_key!==x.sku||p.metadata?.jbh_sku!==x.sku||(p.metadata?.sku&&p.metadata.sku!==x.sku)||
       p.custom_unit_amount||p.transform_quantity)fail(503,'jbh_stripe_price_unverified');
+    if(x.taxCode){
+      if(p.tax_behavior!=='inclusive')fail(503,'jbh_tax_configuration_mismatch');
+      let product;try{product=await jbhStripe(env,'products/'+encodeURIComponent(x.stripeProductId));}catch{fail(503,'jbh_tax_configuration_mismatch');}
+      if(product?.id!==x.stripeProductId||product.active!==true||product.livemode!==jbhLive(env)||product.tax_code!==x.taxCode)fail(503,'jbh_tax_configuration_mismatch');
+    }
   }
 }
 
 export function priceOrder(env,input){
   const catalog=jbhCatalog(env),ship=jbhShipping(env);
+  const automaticTax=automaticTaxEnabled(env);
+  if(automaticTax&&!validTaxCode(ship.taxCode))fail(503,'jbh_tax_configuration_invalid');
   const priceMap=persistentPriceMap(env,catalog);
   const lines=input?.items;
   if(!Array.isArray(lines)||!lines.length||lines.length>MAX_LINES)fail(400,'invalid_items');
@@ -117,20 +132,24 @@ export function priceOrder(env,input){
   }
   const items=[...merged].map(([sku,quantity])=>{
     if(quantity>MAX_QTY)fail(400,'invalid_items');
-    const p=catalog[sku],binding=priceMap?.[sku];return {sku,name:p.name,vendor:p.vendor,unitAmount:p.unitAmount,quantity,
-      ...(binding?{stripePriceId:binding.priceId,stripeProductId:binding.productId}:{})};
+    const p=catalog[sku],binding=priceMap?.[sku];
+    if(automaticTax&&!validTaxCode(p.taxCode))fail(503,'jbh_tax_configuration_invalid');
+    return {sku,name:p.name,vendor:p.vendor,unitAmount:p.unitAmount,quantity,
+      ...(automaticTax?{taxCode:p.taxCode}:{}),...(binding?{stripePriceId:binding.priceId,stripeProductId:binding.productId}:{})};
   });
   const subtotal=items.reduce((n,x)=>n+x.unitAmount*x.quantity,0);
   const speed=input.shipping==='express'?'express':'standard';
   const shipping=speed==='express'?ship.express:(ship.freeStandardOver!==null&&subtotal>=ship.freeStandardOver?0:ship.standard);
-  return {items,subtotal,shipping,shippingSpeed:speed,total:subtotal+shipping,currency:'usd'};
+  return {items,subtotal,shipping,shippingSpeed:speed,total:subtotal+shipping,currency:'usd',...(automaticTax?{taxPolicy:'inclusive_v1',shippingTaxCode:ship.taxCode}:{})};
 }
 
 // The provider's own session is the only payment truth: every load-bearing field must match.
 export function reconcileSession(session,order,live=false){
   return session?.id===order.sessionId&&session.client_reference_id===order.id&&session.metadata?.jbh_order_id===order.id
     &&session.mode==='payment'&&session.livemode===live&&session.currency===order.currency
-    &&session.amount_subtotal===order.subtotal&&session.amount_total===order.total&&session.total_details?.amount_shipping===order.shipping;
+    &&session.amount_subtotal===order.subtotal&&session.amount_total===order.total&&session.total_details?.amount_shipping===order.shipping
+    &&(!order.taxPolicy||(order.taxPolicy==='inclusive_v1'&&session.automatic_tax?.enabled===true&&
+      (session.payment_status!=='paid'||(session.automatic_tax.status==='complete'&&Number.isSafeInteger(session.total_details?.amount_tax)&&session.total_details.amount_tax>=0&&session.total_details.amount_tax<=order.total))));
 }
 
 function publicOrder(o){return {id:o.id,status:o.status,currency:o.currency,subtotal:o.subtotal,shipping:o.shipping,total:o.total,items:o.items.map(({sku,name,quantity})=>({sku,name,quantity}))};}
@@ -183,11 +202,14 @@ async function requireLivePrivateReceiverReady(env){
   if(!jbhLive(env))return;
   requireLivePrivateReceiptConfig(env);
   try{
-    const schema='jbh-private/jusspay-live-readiness@v1';
-    const response=await signedPrivateRequest(env,privateReceiptSettings(env),'readiness',{schema});
+    const schema='jbh-private/jusspay-live-readiness@v2';
+    const coreReleaseSha=env.RELEASE_SHA;
+    if(!/^[a-f0-9]{40}$/.test(coreReleaseSha||''))fail(503,'jbh_private_receipt_unavailable');
+    const nonce=crypto.randomUUID();
+    const response=await signedPrivateRequest(env,privateReceiptSettings(env),'readiness',{schema,coreReleaseSha,nonce});
     if(response.ok){
       const result=await response.json();
-      if(result?.schema===schema&&result.livemode===true&&result.configured===true&&/^[a-f0-9]{40}$/.test(result.releaseSha||''))return;
+      if(result?.schema===schema&&result.livemode===true&&result.configured===true&&result.checkoutAuthority==='approved-v2'&&result.coreReleaseSha===coreReleaseSha&&result.nonce===nonce&&/^[a-f0-9]{40}$/.test(result.releaseSha||''))return;
     }
   }catch{/* Never include receiver error bodies or credentials in a public response. */}
   fail(503,'jbh_private_receipt_unavailable');
@@ -259,7 +281,7 @@ export async function handleJbh(request,env){
       jbhReady(env);
       if(!await sameSecret(request.headers.get('x-jbh-storefront-key'),env.JBH_STOREFRONT_KEY))fail(401,'storefront_key_required');
       const live=jbhLive(env);
-      if(live&&env.JBH_LIVE_CHARGES_APPROVED!=='true')fail(503,'jbh_live_not_approved');
+      if(live&&!jbhFounderApproved(env))fail(503,'jbh_live_not_approved');
       requireLiveOwnerQueue(env);
       const catalog=jbhCatalog(env);
       if(Object.keys(catalog).length===0)fail(503,'jbh_catalog_unavailable');
@@ -277,7 +299,7 @@ export async function handleJbh(request,env){
         if(request.method!=='POST')return json({error:'method_not_allowed'},405);
         const expectedMode=request.headers.get('x-jbh-checkout-mode');
         requireCheckoutMode(env,expectedMode);
-        if(jbhLive(env)&&env.JBH_LIVE_CHARGES_APPROVED!=='true')fail(503,'jbh_live_not_approved');
+        if(jbhLive(env)&&!jbhFounderApproved(env))fail(503,'jbh_live_not_approved');
         requireLiveOwnerQueue(env);
         const input=await jsonBody(request,4096);
         // The storefront sends one requestId per shopper attempt and reuses it on retry.
@@ -292,6 +314,21 @@ export async function handleJbh(request,env){
       const id=path.slice('/jbh/orders/'.length);
       if(!ORDER_ID.test(id))fail(404,'not_found');
       return toBook(env,'/order',{id});
+    }
+    // Explicit owner-only recovery. Never expire a session during a normal release or checkout.
+    const emergency=path.match(/^\/jbh\/emergency\/sessions\/(jbho_[0-9a-f-]{36})$/);
+    if(emergency){
+      await requireOwner(request,env);
+      if(request.method!=='GET'&&request.method!=='POST')return json({error:'method_not_allowed'},405);
+      if(!ORDER_ID.test(emergency[1]))fail(404,'not_found');
+      jbhReady(env,true);
+      if(!jbhLive(env)||env.JBH_LIVE_EMERGENCY_STATE!=='halt-v1')fail(409,'jbh_emergency_halt_required');
+      const expire=request.method==='POST';
+      if(expire){
+        const input=await jsonBody(request,1024);
+        if(input.confirmOrderId!==emergency[1]||Object.keys(input).length!==1)fail(400,'jbh_emergency_confirmation_required');
+      }
+      return toBook(env,'/emergency-session',{id:emergency[1],expire});
     }
     if(path==='/jbh/catalog-export'){
       // Owner credential only: never return credentials, PII, or arbitrary catalog fields.
@@ -350,7 +387,8 @@ export async function handleJbh(request,env){
       return json({
         readOnly:true,
         configurationComplete:Object.values(checks).every(Boolean),
-        founderChargesApproved:env.JBH_LIVE_CHARGES_APPROVED==='true',
+        founderChargesApproved:jbhFounderApproved(env),
+        effectiveAuthorityVerified:false,
         providerVerified:false,
         checks
       });
@@ -403,14 +441,16 @@ export class JbhOrderBook{
     }
     if(path==='/dispatched')return await this.dispatched(input.id,input.note);
     if(path==='/event')return await this.event(input.event);
+    if(path==='/emergency-session')return await this.emergencySession(input.id,input.expire);
     return json({error:'not_found'},404);
   }catch(e){return json({error:e.status?e.message:'internal_error'},e.status||500);}}
 
   async checkout(requestId,priced,expectedMode){
     const env=this.env,storage=this.state.storage;
     requireCheckoutMode(env,expectedMode);
-    if(jbhLive(env)&&env.JBH_LIVE_CHARGES_APPROVED!=='true')fail(503,'jbh_live_not_approved');
-    const fingerprint=await digest(JSON.stringify([priced.items.map(x=>[x.sku,x.quantity,x.unitAmount,...(x.stripePriceId?[x.stripePriceId,x.stripeProductId]:[])]),priced.shipping,priced.total]));
+    if(jbhLive(env)&&!jbhFounderApproved(env))fail(503,'jbh_live_not_approved');
+    await requireLivePrivateReceiverReady(env);
+    const fingerprint=await digest(JSON.stringify([priced.items.map(x=>[x.sku,x.quantity,x.unitAmount,...(x.stripePriceId?[x.stripePriceId,x.stripeProductId]:[])]),priced.shipping,priced.total,...(priced.taxPolicy?[priced.taxPolicy,priced.shippingTaxCode,priced.items.map(x=>x.taxCode)]:[])]));
     let id=await storage.get(`request:${requestId}`);
     let order=id?await storage.get(`order:${id}`):null;
     if(order){
@@ -433,6 +473,11 @@ export class JbhOrderBook{
       'shipping_options[0][shipping_rate_data][display_name]':order.shippingSpeed==='express'?'Express':'Standard',
       'shipping_options[0][shipping_rate_data][fixed_amount][amount]':String(order.shipping),
       'shipping_options[0][shipping_rate_data][fixed_amount][currency]':'usd'};
+    if(order.taxPolicy==='inclusive_v1'){
+      form['automatic_tax[enabled]']='true';
+      form['shipping_options[0][shipping_rate_data][tax_behavior]']='inclusive';
+      form['shipping_options[0][shipping_rate_data][tax_code]']=order.shippingTaxCode;
+    }
     order.items.forEach((x,i)=>{
       form[`line_items[${i}][quantity]`]=String(x.quantity);
       if(x.stripePriceId){
@@ -442,17 +487,50 @@ export class JbhOrderBook{
         form[`line_items[${i}][price_data][unit_amount]`]=String(x.unitAmount);
         form[`line_items[${i}][price_data][product_data][name]`]=x.name;
         form[`line_items[${i}][price_data][product_data][metadata][jbh_sku]`]=x.sku;
+        if(order.taxPolicy==='inclusive_v1'){
+          form[`line_items[${i}][price_data][tax_behavior]`]='inclusive';
+          form[`line_items[${i}][price_data][product_data][tax_code]`]=x.taxCode;
+        }
       }
     });
     // Recheck configuration and merchant inside the order book immediately before the charge-capable request.
     requireLivePrivateReceiptConfig(env);
     await jbhAccount(env,true);
     await verifyPersistentPrices(env,order.items);
+    // Fresh authority decision immediately before creating a charge-capable session.
+    await requireLivePrivateReceiverReady(env);
     const s=await jbhStripe(env,'checkout/sessions','POST',form,`jbh-checkout-${id}`);
     if(!new RegExp(`^cs_${jbhLive(env)?'live':'test'}_`).test(s.id||'')||s.livemode!==jbhLive(env)||typeof s.url!=='string')fail(502,'stripe_unavailable');
+    if(order.taxPolicy==='inclusive_v1'&&(s.automatic_tax?.enabled!==true||!['complete','requires_location_inputs'].includes(s.automatic_tax.status)))fail(502,'jbh_tax_configuration_mismatch');
     await storage.put(`order:${id}`,{...order,sessionId:s.id,sessionUrl:s.url});
     await storage.put(`session:${s.id}`,id);
     return json({orderId:id,url:s.url});
+  }
+
+  async emergencySession(id,expire){
+    const env=this.env,storage=this.state.storage;
+    if(!jbhLive(env)||env.JBH_LIVE_EMERGENCY_STATE!=='halt-v1')fail(409,'jbh_emergency_halt_required');
+    if(!ORDER_ID.test(id||'')||typeof expire!=='boolean')fail(400,'invalid_emergency_request');
+    const order=await storage.get('order:'+id);
+    if(!order)fail(404,'not_found');
+    // Unknown provider outcomes are not reported as closed; preserve reconciliation.
+    if(!/^cs_live_[A-Za-z0-9_]+$/.test(order.sessionId||''))return json({orderId:id,eligible:false,providerVerified:false,reason:'session_unresolved',readOnly:!expire},expire?409:200);
+    await jbhAccount(env,false);
+    const path='checkout/sessions/'+encodeURIComponent(order.sessionId);
+    const session=await jbhStripe(env,path);
+    if(!reconcileSession(session,order,true))fail(409,'jbh_emergency_session_mismatch');
+    const eligible=order.status==='pending'&&session.status==='open'&&session.payment_status==='unpaid';
+    const result={orderId:id,eligible,providerVerified:true,sessionStatus:session.status,paymentStatus:session.payment_status,readOnly:!expire};
+    if(!expire)return json(result);
+    if(!eligible)return json({...result,expired:false},409);
+    // Explicit per-order action only; no bulk provider search, refund, or local paid-state mutation.
+    // Stripe rejects expiration if payment completed between the read and the request.
+    if(env.JBH_LIVE_EMERGENCY_STATE!=='halt-v1')fail(409,'jbh_emergency_halt_required');
+    const ended=await jbhStripe(env,path+'/expire','POST',{},'jbh-emergency-expire-'+id);
+    if(!reconcileSession(ended,order,true)||ended.status!=='expired'||ended.payment_status!=='unpaid')fail(502,'jbh_emergency_expiration_unverified');
+    await storage.put('emergency-expiration:'+id,{at:Date.now(),providerVerified:true});
+    // The signed provider webhook remains the source of order lifecycle transitions.
+    return json({...result,eligible:false,sessionStatus:'expired',expired:true,orderReconciliationPending:true});
   }
 
   async dispatched(id,note){
