@@ -11,6 +11,7 @@
 import {verifySignature,digest,stripe,json,fail,boundedText} from './worker.mjs';
 import {jbhVendorAdapters,liveVendorAuthority,vendorOwnerPlan} from './jbh-vendor-adapters.mjs';
 import {jbhConfigurationReview} from './jbh-preflight.mjs';
+import {jbhFounderApproved} from './jbh-live-policy.mjs';
 
 // Juss Ray Beauty Co is the only permitted live merchant. Sandbox retains its own
 // account ID and never shares the live order book.
@@ -277,7 +278,7 @@ export async function handleJbh(request,env){
       jbhReady(env);
       if(!await sameSecret(request.headers.get('x-jbh-storefront-key'),env.JBH_STOREFRONT_KEY))fail(401,'storefront_key_required');
       const live=jbhLive(env);
-      if(live&&env.JBH_LIVE_CHARGES_APPROVED!=='true')fail(503,'jbh_live_not_approved');
+      if(live&&!jbhFounderApproved(env))fail(503,'jbh_live_not_approved');
       requireLiveOwnerQueue(env);
       const catalog=jbhCatalog(env);
       if(Object.keys(catalog).length===0)fail(503,'jbh_catalog_unavailable');
@@ -295,7 +296,7 @@ export async function handleJbh(request,env){
         if(request.method!=='POST')return json({error:'method_not_allowed'},405);
         const expectedMode=request.headers.get('x-jbh-checkout-mode');
         requireCheckoutMode(env,expectedMode);
-        if(jbhLive(env)&&env.JBH_LIVE_CHARGES_APPROVED!=='true')fail(503,'jbh_live_not_approved');
+        if(jbhLive(env)&&!jbhFounderApproved(env))fail(503,'jbh_live_not_approved');
         requireLiveOwnerQueue(env);
         const input=await jsonBody(request,4096);
         // The storefront sends one requestId per shopper attempt and reuses it on retry.
@@ -368,7 +369,7 @@ export async function handleJbh(request,env){
       return json({
         readOnly:true,
         configurationComplete:Object.values(checks).every(Boolean),
-        founderChargesApproved:env.JBH_LIVE_CHARGES_APPROVED==='true',
+        founderChargesApproved:jbhFounderApproved(env),
         providerVerified:false,
         checks
       });
@@ -427,7 +428,7 @@ export class JbhOrderBook{
   async checkout(requestId,priced,expectedMode){
     const env=this.env,storage=this.state.storage;
     requireCheckoutMode(env,expectedMode);
-    if(jbhLive(env)&&env.JBH_LIVE_CHARGES_APPROVED!=='true')fail(503,'jbh_live_not_approved');
+    if(jbhLive(env)&&!jbhFounderApproved(env))fail(503,'jbh_live_not_approved');
     const fingerprint=await digest(JSON.stringify([priced.items.map(x=>[x.sku,x.quantity,x.unitAmount,...(x.stripePriceId?[x.stripePriceId,x.stripeProductId]:[])]),priced.shipping,priced.total,...(priced.taxPolicy?[priced.taxPolicy,priced.shippingTaxCode,priced.items.map(x=>x.taxCode)]:[])]));
     let id=await storage.get(`request:${requestId}`);
     let order=id?await storage.get(`order:${id}`):null;

@@ -18,6 +18,14 @@ This document is a review and implementation gate, not evidence that JussPay pro
 - Founder Control Room may receive minimized, redacted verification receipts, not payment secrets or raw customer information.
 - Marketplace/Stripe Connect, subscriptions, and Cloudflare x402/Pay Per Crawl are future, separately gated integrations.
 
+## JBH checkout authority: agent handoff and release checks
+
+- **Do not restore the legacy live approval check.** Keep `JBH_LIVE_CHARGES_APPROVED=false` in versioned config as a safe fallback for old code; it is not the source of approval for the current checkout. A routine release must not set, clear, or copy private operator approval.
+- `src/jbh-live-policy.mjs` is the shared authority check for the JBH storefront route, the Durable Object, and owner preflight. It defaults to off unless both separately managed Cloudflare secrets (founder approval and emergency state) are explicitly valid in the JBH production context. Do not add these names to release config or promote preview/test values.
+- Parallel tax, catalog, or release-readback changes must preserve this gate, the per-SKU vendor evidence, merchant/account match, and signed receipt rules. A control-plane secret name or the legacy flag is not evidence of effective checkout approval. Before any authorized launch, check the serving release and use the authenticated owner preflight; report only redacted results, never secret values.
+- Verify on the reviewed candidate that a release leaves previously unset approval off, then rehearse a redeploy and pause on an isolated test Worker before trusting persistence. Do not arm production to prove this. Stop new sessions when paused; continue reconciling previously created sessions.
+- Cloudflare version rollback can restore older bindings. Do not route traffic to a historically armed version. Prefer a reviewed forward release with paused checkout. If a rollback is required, independently verify its effective paused state before sending production traffic. Code approval, merge, deployment, and activation are distinct decisions.
+
 ## Source recovery before implementation
 - Recover the **original** `jussco-dual-monetization-starter.zip` from the other conversation.
 - Verify its SHA-256 equals `1429d87671b31f13e1e57d50a92fe10bab875561c6196752203325a063ccfc91`.

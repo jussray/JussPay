@@ -97,13 +97,13 @@ test('health requires a matching storefront secret and never opens a payment ses
 });
 
 test('health refuses live checkout without approval and the exact Beauty Co account',async()=>{
-  const h=liveEnv({JBH_LIVE_CHARGES_APPROVED:'false',
+  const h=liveEnv({JBH_FOUNDER_LIVE_APPROVAL:undefined,
     JBH_CATALOG:JSON.stringify({'BRAZ-SEW-BW-10-12-14':CATALOG['BRAZ-SEW-BW-10-12-14']})});
   const held=await worker.fetch(get('/jbh/health',sf),h.env);
   assert.equal(held.status,503);
   assert.equal((await held.json()).error,'jbh_live_not_approved');
   assert.equal(h.calls.length,0);
-  h.env.JBH_LIVE_CHARGES_APPROVED='true';
+  h.env.JBH_FOUNDER_LIVE_APPROVAL='approved-v1';
   const ready=await worker.fetch(get('/jbh/health',sf),h.env);
   assert.equal(ready.status,200);
   assert.deepEqual(await ready.json(),{ready:true,mode:'live',chargesEnabled:true});
@@ -455,7 +455,7 @@ const liveEnv=(overrides={})=>jbhEnv({
   JBH_PRIVATE_LIVE_RECEIPTS_ENABLED:'true',
   JBH_PRIVATE_LIVE_RECEIPT_SECRET:'live-fixture-'+ 'r'.repeat(40),
   JBH_STRIPE_LIVE:'true',JBH_STRIPE_SECRET_KEY:'sk_live_FAKE',
-  JBH_LIVE_CHARGES_APPROVED:'true',
+  JBH_FOUNDER_LIVE_APPROVAL:'approved-v1',JBH_LIVE_EMERGENCY_STATE:'clear-v1',
   // Fake receipts exist only in the test provider harness, never production.
   JBH_VENDOR_SALES_AUTHORITY:JSON.stringify({
     'dropship-beauty':{enabled:true,mode:'verified-owner-handoff',
@@ -555,7 +555,7 @@ test('live vendor authority fails closed before contacting Stripe on unverified 
 });
 
 test('live checkout is disabled independently until the founder approval switch is set',async()=>{
-  const h=liveEnv({JBH_LIVE_CHARGES_APPROVED:'false'});
+  const h=liveEnv({JBH_FOUNDER_LIVE_APPROVAL:undefined});
   const r=await worker.fetch(post('/jbh/checkout',{items:[{sku:'JBH-BS-14',quantity:1}]},{...sf,'x-jbh-checkout-mode':h.env.JBH_STRIPE_LIVE==='true'?'live':'sandbox'}),h.env);
   assert.equal(r.status,503);assert.equal((await r.json()).error,'jbh_live_not_approved');
   assert.equal(h.calls.length,0,'approval failure must precede provider calls');
@@ -592,7 +592,7 @@ test('live provider readback refuses a mismatched test session and leaves order 
 
 test('revoking checkout approval does not drop webhooks for previously created live orders',async()=>{
   const h=liveEnv();const {orderId,sessionId}=await paidOrder(h);
-  h.env.JBH_LIVE_CHARGES_APPROVED='false';
+  h.env.JBH_LIVE_EMERGENCY_STATE='halt-v1';
   const r=await worker.fetch(await signed({...completed('evt_live_after_pause',sessionId),livemode:true}),h.env);
   assert.deepEqual(await r.json(),{received:true});
   assert.equal(await orderStatus(h,orderId),'paid');
@@ -663,7 +663,7 @@ test('live checkout and health refuse an inaccessible owner fulfillment queue be
 
 test('owner launch preflight reports configuration without opening a payment session',async()=>{
   const sku='BRAZ-SEW-BW-10-12-14';
-  const h=liveEnv({JBH_LIVE_CHARGES_APPROVED:'false',JBH_CATALOG:JSON.stringify({[sku]:CATALOG[sku]})});
+  const h=liveEnv({JBH_FOUNDER_LIVE_APPROVAL:undefined,JBH_CATALOG:JSON.stringify({[sku]:CATALOG[sku]})});
   const r=await worker.fetch(get('/jbh/launch-readiness',{'x-jbh-owner-key':OWNER_KEY}),h.env);
   assert.equal(r.status,200);
   const body=await r.json();
@@ -963,4 +963,17 @@ test('a changed Price ID cannot reuse the original request idempotency key',asyn
   h.env.JBH_STRIPE_PRICE_MAP=JSON.stringify({[sku]:{priceId:'price_changed',productId}});
   assert.equal((await worker.fetch(post('/jbh/checkout',body,headers),h.env)).status,409);
   assert.equal(h.calls.filter(c=>c.path==='checkout/sessions').length,1);
+});
+
+test('emergency stop blocks fresh storefront and internal checkout before provider or storage',async()=>{
+  const h=liveEnv({JBH_LIVE_EMERGENCY_STATE:'halt-v1'});
+  const requestId=crypto.randomUUID();
+  const storefront=await worker.fetch(post('/jbh/checkout',{requestId,items:[{sku:'BRAZ-SEW-BW-10-12-14',quantity:1}]},{...sf,'x-jbh-checkout-mode':'live'}),h.env);
+  const internal=await h.book.fetch(new Request('https://internal/checkout',{method:'POST',body:JSON.stringify({requestId,expectedMode:'live',priced:{}})}));
+  for(const response of [storefront,internal]){
+    assert.equal(response.status,503);
+    assert.equal((await response.json()).error,'jbh_live_not_approved');
+  }
+  assert.equal(h.calls.length,0);
+  assert.equal((await h.book.state.storage.list({prefix:''})).size,0);
 });
