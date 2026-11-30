@@ -33,7 +33,7 @@ test('sandbox pins the verified Beauty Co account identity in test mode only', (
 });
 
 test('sandbox Durable Object migration matches the isolated deployed Worker namespace state', () => {
-  assert.match(config, /\"migrations\"\\s*:\\s*\\[\\s*\\{\\s*\"tag\"\\s*:\\s*\"v1\"\\s*,\\s*\"new_sqlite_classes\"\\s*:\\s*\\[\"BillingAccount\",\"JbhOrderBook\"\\]\\s*\\}\\s*\\]/);
+  assert.ok(config.includes('{"tag":"v1","new_sqlite_classes":["BillingAccount","JbhOrderBook"]}'));
 });
 
 test('preview Durable Objects are bound to isolated sandbox namespaces', () => {
