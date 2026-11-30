@@ -1,6 +1,6 @@
 {
-  // Isolated JBH checkout test Worker. NOT a production release configuration.
-  // The receiver service is dedicated to sandbox and must never target production payment-control.
+  // Isolated JussPay sandbox Worker. Checkout and payment switches remain OFF.
+  // Its receiver binding must never target the production payment-control Worker.
   "name": "jusspay-jbh-sandbox",
   "main": "src/worker.mjs",
   "compatibility_date": "2026-11-05",
@@ -13,8 +13,7 @@
     ]
   },
   "migrations": [
-    {"tag":"v1","new_sqlite_classes":["BillingAccount"]},
-    {"tag":"v2","new_sqlite_classes":["JbhOrderBook"]}
+    {"tag":"v1","new_sqlite_classes":["BillingAccount","JbhOrderBook"]}
   ],
   "services": [
     {"binding":"JBH_PRIVATE_WORKER","service":"jbh-private-payment-control-sandbox"}
