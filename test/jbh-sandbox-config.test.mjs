@@ -42,8 +42,8 @@ test('preview Durable Objects are bound to isolated sandbox namespaces', () => {
 
 test('sandbox receipt delivery is bound only to the isolated private receiver', () => {
   assert.match(config, /"binding":"JBH_PRIVATE_WORKER","service":"jbh-private-payment-control-sandbox"/);
-  assert.match(previewVars, /"JBH_JUSSPAY_RECEIPTS_ENABLED"\\s*:\\s*"true"/);
-  assert.match(runtimeVars, /"JBH_JUSSPAY_RECEIPTS_ENABLED"\\s*:\\s*"true"/);
+  assert.ok(previewVars.includes('"JBH_JUSSPAY_RECEIPTS_ENABLED": "true"'));
+  assert.ok(runtimeVars.includes('"JBH_JUSSPAY_RECEIPTS_ENABLED": "true"'));
   assert.doesNotMatch(config, /"service":"jbh-private-payment-control"/);
 });
 
