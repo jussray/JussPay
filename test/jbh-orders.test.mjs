@@ -418,8 +418,8 @@ test('private sandbox receipt is signed, retryable and sent only once after veri
   const deliveries=[];
   let unavailable=true;
   const h=jbhEnv({
-    JBH_PRIVATE_RECEIPTS_ENABLED:'true',
-    JBH_PRIVATE_RECEIPT_SECRET:'r'.repeat(40),
+    JBH_JUSSPAY_RECEIPTS_ENABLED:'true',
+    JBH_JUSSPAY_RECEIPT_SECRET:'r'.repeat(40),
     JBH_PRIVATE_WORKER:{fetch:async request=>{
       const raw=await request.text();
       deliveries.push({raw,signature:request.headers.get('x-jbh-jusspay-signature')});
@@ -462,8 +462,8 @@ test('sandbox private receipt retry alarm recovers a transient receiver failure'
 test('refund hold blocks replay delivery of a pending private receipt',async()=>{
   const deliveries=[];
   const h=jbhEnv({
-    JBH_PRIVATE_RECEIPTS_ENABLED:'true',
-    JBH_PRIVATE_RECEIPT_SECRET:'r'.repeat(40),
+    JBH_JUSSPAY_RECEIPTS_ENABLED:'true',
+    JBH_JUSSPAY_RECEIPT_SECRET:'r'.repeat(40),
     JBH_PRIVATE_WORKER:{fetch:async request=>{deliveries.push(JSON.parse(await request.text()));return new Response('{}',{status:503});}}
   });
   const {sessionId}=await paidOrder(h);
@@ -478,8 +478,8 @@ test('refund hold blocks replay delivery of a pending private receipt',async()=>
 test('signed refund hold is forwarded and replay does not duplicate a delivered hold',async()=>{
   const deliveries=[];
   const h=jbhEnv({
-    JBH_PRIVATE_RECEIPTS_ENABLED:'true',
-    JBH_PRIVATE_RECEIPT_SECRET:'r'.repeat(40),
+    JBH_JUSSPAY_RECEIPTS_ENABLED:'true',
+    JBH_JUSSPAY_RECEIPT_SECRET:'r'.repeat(40),
     JBH_PRIVATE_WORKER:{fetch:async request=>{deliveries.push(JSON.parse(await request.text()));return new Response('{}',{status:200});}}
   });
   const {orderId,sessionId}=await paidOrder(h);
@@ -654,7 +654,7 @@ test('revoking checkout approval does not drop webhooks for previously created l
 test('live paid orders forward a signed live-only receipt to the isolated private endpoint',async()=>{
   const delivered=[];
   const h=liveEnv({
-    JBH_PRIVATE_RECEIPTS_ENABLED:'true',JBH_PRIVATE_RECEIPT_SECRET:'r'.repeat(40),
+    JBH_JUSSPAY_RECEIPTS_ENABLED:'true',JBH_JUSSPAY_RECEIPT_SECRET:'r'.repeat(40),
     JBH_PRIVATE_WORKER:{async fetch(request){delivered.push(request);const p=await request.clone().json();return Response.json({schema:'jbh-private/jusspay-live-receipt@v1',received:true,livemode:true,orderId:p.orderId,eventId:p.eventId,state:'awaiting_owner_review',duplicate:false});}}
   });
   const {orderId,sessionId}=await paidOrder(h);
