@@ -432,6 +432,25 @@ test('private sandbox receipt is signed, retryable and sent only once after veri
   assert.equal(deliveries.length,2);
 });
 
+test('sandbox private receipt retry alarm recovers a transient receiver failure',async()=>{
+  let sends=0;let alarm=null;
+  const h=jbhEnv({JBH_PRIVATE_WORKER:{fetch:async()=>{
+    sends++;
+    return new Response('{}',{status:sends===1?503:200});
+  }}});
+  const storage=h.book.state.storage;
+  storage.getAlarm=async()=>alarm;storage.setAlarm=async t=>{alarm=t;};storage.deleteAlarm=async()=>{alarm=null;};
+  const {orderId,sessionId}=await paidOrder(h);
+  const event=completed('evt_private_sandbox_alarm',sessionId);
+  assert.equal((await worker.fetch(await signed(event),h.env)).status,200);
+  assert.equal((await storage.get('private-receipt:'+orderId)).delivered,false);
+  assert.equal(typeof alarm,'number');
+  await h.book.alarm();
+  assert.equal(sends,2);
+  assert.equal((await storage.get('private-receipt:'+orderId)).delivered,true);
+  assert.equal(await storage.get('private-pending:'+orderId),undefined);
+});
+
 test('refund hold blocks replay delivery of a pending private receipt',async()=>{
   const deliveries=[];
   const h=jbhEnv({
