@@ -406,6 +406,14 @@ test('sandbox checkout fails closed until the private receipt contract is config
   assert.equal(missing.calls.length,0,'no Stripe call before private receipt configuration');
 });
 
+test('sandbox private receipt secret cannot reuse storefront or other authority credentials',async()=>{
+  const reused=jbhEnv({JBH_JUSSPAY_RECEIPT_SECRET:STOREFRONT_KEY});
+  const blocked=await worker.fetch(post('/jbh/checkout',{items:[{sku:'JBH-BS-14',quantity:1}]},{...sf,'x-jbh-checkout-mode':'sandbox'}),reused.env);
+  assert.equal(blocked.status,503);
+  assert.equal((await blocked.json()).error,'jbh_private_receipt_not_configured');
+  assert.equal(reused.calls.length,0,'no Stripe call when receipt secret reuses storefront authority');
+});
+
 test('private sandbox receipt is signed, retryable and sent only once after verified payment',async()=>{
   const deliveries=[];
   let unavailable=true;
