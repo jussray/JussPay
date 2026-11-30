@@ -13,7 +13,8 @@
     ]
   },
   "migrations": [
-    {"tag":"v1","new_sqlite_classes":["BillingAccount","JbhOrderBook"]}
+    {"tag":"v1","new_sqlite_classes":["BillingAccount"]},
+    {"tag":"v2","new_sqlite_classes":["JbhOrderBook"]}
   ],
   "services": [
     {"binding":"JBH_PRIVATE_WORKER","service":"jbh-private-payment-control-sandbox"}
