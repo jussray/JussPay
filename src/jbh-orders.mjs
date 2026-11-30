@@ -611,7 +611,7 @@ export class JbhOrderBook{
       typeof e.JBH_CONFIRMATION_FROM==='string'&&/^[a-zA-Z0-9._+-]+@jussbeautifulhair\.com$/.test(e.JBH_CONFIRMATION_FROM);
   }
 
-  privateDeliveryConfig(){return jbhLive(this.env)&&Boolean(privateReceiptSettings(this.env));}
+  privateDeliveryConfig(){return Boolean(privateReceiptSettings(this.env));}
 
   async armConfirmation(){
     if(!this.confirmationConfig()&&!this.privateDeliveryConfig())return;
@@ -649,7 +649,6 @@ export class JbhOrderBook{
   }
 
   async settlePrivateDelivery(id){
-    if(!jbhLive(this.env))return;
     const storage=this.state.storage;
     if(!await this.privateDeliveryPending(id)){
       await storage.delete('private-pending:'+id);
@@ -780,7 +779,7 @@ export class JbhOrderBook{
     }
 
     // Schedule before committing the outbox so a crash cannot strand an enabled job.
-    const privateWork=jbhLive(this.env)&&(queue==='add'||(next&&['refunded','partially_refunded','disputed'].includes(next.status)));
+    const privateWork=queue==='add'||Boolean(next&&['refunded','partially_refunded','disputed'].includes(next.status));
     if(privateWork)await this.armConfirmation();
     await storage.transaction(async txn=>{
       if(await txn.get(`event:${event.id}`))return;
