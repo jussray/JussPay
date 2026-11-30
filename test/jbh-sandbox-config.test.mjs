@@ -39,6 +39,14 @@ test('preview Durable Objects are bound to isolated sandbox namespaces', () => {
   assert.ok(previewBlock.includes('"name":"JBH_ORDERS"'));
 });
 
+
+test('sandbox receipt delivery is bound only to the isolated private receiver', () => {
+  assert.match(config, /"binding":"JBH_PRIVATE_WORKER","service":"jbh-private-payment-control-sandbox"/);
+  assert.match(previewVars, /"JBH_JUSSPAY_RECEIPTS_ENABLED"\\s*:\\s*"true"/);
+  assert.match(runtimeVars, /"JBH_JUSSPAY_RECEIPTS_ENABLED"\\s*:\\s*"true"/);
+  assert.doesNotMatch(config, /"service":"jbh-private-payment-control"/);
+});
+
 const productionConfig = await readFile(new URL('../wrangler.jsonc', import.meta.url), 'utf8');
 
 test('production deployment config preserves the live webhook path without authorizing live checkout', () => {
