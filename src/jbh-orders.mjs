@@ -176,7 +176,8 @@ function privateReceiptSettings(env){
   const enabled=live?env.JBH_PRIVATE_LIVE_RECEIPTS_ENABLED:env.JBH_JUSSPAY_RECEIPTS_ENABLED;
   const secret=live?env.JBH_PRIVATE_LIVE_RECEIPT_SECRET:env.JBH_JUSSPAY_RECEIPT_SECRET;
   if(enabled!=='true'||typeof secret!=='string'||secret.length<32||secret.length>512||!env.JBH_PRIVATE_WORKER?.fetch)return null;
-  if([env.JBH_PRIVATE_RECEIPT_SECRET,env.JBH_JUSSPAY_RECEIPT_SECRET,env.JBH_PRIVATE_LIVE_RECEIPT_SECRET,env.JBH_OWNER_KEY,env.JBH_OWNER_BRIDGE_KEY,env.JBH_STOREFRONT_KEY,env.JBH_MONITOR_KEY,env.JBH_STRIPE_SECRET_KEY,env.JBH_STRIPE_WEBHOOK_SECRET].some(value=>typeof value==='string'&&value===secret))return null;
+  const otherSecrets=[env.JBH_PRIVATE_RECEIPT_SECRET,live?env.JBH_JUSSPAY_RECEIPT_SECRET:env.JBH_PRIVATE_LIVE_RECEIPT_SECRET,env.JBH_OWNER_KEY,env.JBH_OWNER_BRIDGE_KEY,env.JBH_STOREFRONT_KEY,env.JBH_MONITOR_KEY,env.JBH_STRIPE_SECRET_KEY,env.JBH_STRIPE_WEBHOOK_SECRET];
+  if(otherSecrets.some(value=>typeof value==='string'&&value===secret))return null;
   return {live,secret};
 }
 
