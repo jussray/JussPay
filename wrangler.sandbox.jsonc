@@ -1,6 +1,6 @@
 {
-  // Isolated JBH checkout test Worker. NOT a production release configuration.
-  // The same Beauty Co account ID is verified in test mode; the key mode remains test-only.
+  // Isolated JussPay sandbox Worker. Checkout and payment switches remain OFF.
+  // Its receiver binding must never target the production payment-control Worker.
   "name": "jusspay-jbh-sandbox",
   "main": "src/worker.mjs",
   "compatibility_date": "2026-11-05",
@@ -16,6 +16,9 @@
     {"tag":"v1","new_sqlite_classes":["BillingAccount"]},
     {"tag":"v2","new_sqlite_classes":["JbhOrderBook"]}
   ],
+  "services": [
+    {"binding":"JBH_PRIVATE_WORKER","service":"jbh-private-payment-control-sandbox"}
+  ],
   "previews": {
     "vars": {
       "STRIPE_LIVE": "false",
@@ -23,7 +26,8 @@
       "PAYMENTS_ENABLED": "false",
       "JBH_ORDERS_ENABLED": "false",
       "JBH_STRIPE_LIVE": "false",
-      "JBH_TEST_ACCOUNT_ID": "acct_1TfbELRp7J40bCrl"
+      "JBH_TEST_ACCOUNT_ID": "acct_1TfbELRp7J40bCrl",
+      "JBH_JUSSPAY_RECEIPTS_ENABLED": "true"
     },
     "durable_objects": {
       "bindings": [
@@ -38,6 +42,7 @@
     "APPROVED_PLANS": "{}",
     "JBH_STRIPE_LIVE": "false",
     "JBH_ORDERS_ENABLED": "false",
-    "JBH_TEST_ACCOUNT_ID": "acct_1TfbELRp7J40bCrl"
+    "JBH_TEST_ACCOUNT_ID": "acct_1TfbELRp7J40bCrl",
+    "JBH_JUSSPAY_RECEIPTS_ENABLED": "true"
   }
 }

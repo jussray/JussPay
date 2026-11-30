@@ -25,6 +25,8 @@ function jbhEnv(overrides={}){
     JBH_STRIPE_API_VERSION:'test-only',JBH_TEST_ACCOUNT_ID:'acct_1TestJbhSandbox',JBH_STOREFRONT_KEY:STOREFRONT_KEY,JBH_OWNER_KEY:OWNER_KEY,
     JBH_STOREFRONT_ORIGIN:'https://jussbeautifulhair.com',JBH_CATALOG:JSON.stringify(CATALOG),
     JBH_SHIPPING:JSON.stringify({standard:800,express:1500,freeStandardOver:7000}),
+    JBH_JUSSPAY_RECEIPTS_ENABLED:'true',JBH_JUSSPAY_RECEIPT_SECRET:'r'.repeat(40),
+    JBH_PRIVATE_WORKER:{fetch:async()=>new Response('{}',{status:200})},
     STRIPE_FETCH:async(url,init={})=>{
       const u=String(url).replace('https://api.stripe.com/v1/','');calls.push({path:u,method:init.method||'GET',headers:init.headers,body:init.body?Object.fromEntries(init.body):null});
       if(u==='account')return Response.json({id:env.__accountId||(env.JBH_STRIPE_LIVE==='true'?JBH_LIVE_ACCOUNT:'acct_1TestJbhSandbox'),charges_enabled:true,details_submitted:true});
@@ -396,12 +398,28 @@ test('an oversized webhook body without Content-Length is refused before bufferi
 });
 
 
+test('sandbox checkout fails closed until the private receipt contract is configured',async()=>{
+  const missing=jbhEnv({JBH_JUSSPAY_RECEIPTS_ENABLED:undefined,JBH_JUSSPAY_RECEIPT_SECRET:undefined,JBH_PRIVATE_WORKER:undefined});
+  const blocked=await worker.fetch(post('/jbh/checkout',{items:[{sku:'JBH-BS-14',quantity:1}]},{...sf,'x-jbh-checkout-mode':'sandbox'}),missing.env);
+  assert.equal(blocked.status,503);
+  assert.equal((await blocked.json()).error,'jbh_private_receipt_not_configured');
+  assert.equal(missing.calls.length,0,'no Stripe call before private receipt configuration');
+});
+
+test('sandbox private receipt secret cannot reuse storefront or other authority credentials',async()=>{
+  const reused=jbhEnv({JBH_JUSSPAY_RECEIPT_SECRET:STOREFRONT_KEY});
+  const blocked=await worker.fetch(post('/jbh/checkout',{items:[{sku:'JBH-BS-14',quantity:1}]},{...sf,'x-jbh-checkout-mode':'sandbox'}),reused.env);
+  assert.equal(blocked.status,503);
+  assert.equal((await blocked.json()).error,'jbh_private_receipt_not_configured');
+  assert.equal(reused.calls.length,0,'no Stripe call when receipt secret reuses storefront authority');
+});
+
 test('private sandbox receipt is signed, retryable and sent only once after verified payment',async()=>{
   const deliveries=[];
   let unavailable=true;
   const h=jbhEnv({
-    JBH_PRIVATE_RECEIPTS_ENABLED:'true',
-    JBH_PRIVATE_RECEIPT_SECRET:'r'.repeat(40),
+    JBH_JUSSPAY_RECEIPTS_ENABLED:'true',
+    JBH_JUSSPAY_RECEIPT_SECRET:'r'.repeat(40),
     JBH_PRIVATE_WORKER:{fetch:async request=>{
       const raw=await request.text();
       deliveries.push({raw,signature:request.headers.get('x-jbh-jusspay-signature')});
@@ -422,11 +440,30 @@ test('private sandbox receipt is signed, retryable and sent only once after veri
   assert.equal(deliveries.length,2);
 });
 
+test('sandbox private receipt retry alarm recovers a transient receiver failure',async()=>{
+  let sends=0;let alarm=null;
+  const h=jbhEnv({JBH_PRIVATE_WORKER:{fetch:async()=>{
+    sends++;
+    return new Response('{}',{status:sends===1?503:200});
+  }}});
+  const storage=h.book.state.storage;
+  storage.getAlarm=async()=>alarm;storage.setAlarm=async t=>{alarm=t;};storage.deleteAlarm=async()=>{alarm=null;};
+  const {orderId,sessionId}=await paidOrder(h);
+  const event=completed('evt_private_sandbox_alarm',sessionId);
+  assert.equal((await worker.fetch(await signed(event),h.env)).status,200);
+  assert.equal((await storage.get('private-receipt:'+orderId)).delivered,false);
+  assert.equal(typeof alarm,'number');
+  await h.book.alarm();
+  assert.equal(sends,2);
+  assert.equal((await storage.get('private-receipt:'+orderId)).delivered,true);
+  assert.equal(await storage.get('private-pending:'+orderId),undefined);
+});
+
 test('refund hold blocks replay delivery of a pending private receipt',async()=>{
   const deliveries=[];
   const h=jbhEnv({
-    JBH_PRIVATE_RECEIPTS_ENABLED:'true',
-    JBH_PRIVATE_RECEIPT_SECRET:'r'.repeat(40),
+    JBH_JUSSPAY_RECEIPTS_ENABLED:'true',
+    JBH_JUSSPAY_RECEIPT_SECRET:'r'.repeat(40),
     JBH_PRIVATE_WORKER:{fetch:async request=>{deliveries.push(JSON.parse(await request.text()));return new Response('{}',{status:503});}}
   });
   const {sessionId}=await paidOrder(h);
@@ -441,8 +478,8 @@ test('refund hold blocks replay delivery of a pending private receipt',async()=>
 test('signed refund hold is forwarded and replay does not duplicate a delivered hold',async()=>{
   const deliveries=[];
   const h=jbhEnv({
-    JBH_PRIVATE_RECEIPTS_ENABLED:'true',
-    JBH_PRIVATE_RECEIPT_SECRET:'r'.repeat(40),
+    JBH_JUSSPAY_RECEIPTS_ENABLED:'true',
+    JBH_JUSSPAY_RECEIPT_SECRET:'r'.repeat(40),
     JBH_PRIVATE_WORKER:{fetch:async request=>{deliveries.push(JSON.parse(await request.text()));return new Response('{}',{status:200});}}
   });
   const {orderId,sessionId}=await paidOrder(h);
@@ -617,7 +654,7 @@ test('revoking checkout approval does not drop webhooks for previously created l
 test('live paid orders forward a signed live-only receipt to the isolated private endpoint',async()=>{
   const delivered=[];
   const h=liveEnv({
-    JBH_PRIVATE_RECEIPTS_ENABLED:'true',JBH_PRIVATE_RECEIPT_SECRET:'r'.repeat(40),
+    JBH_JUSSPAY_RECEIPTS_ENABLED:'true',JBH_JUSSPAY_RECEIPT_SECRET:'r'.repeat(40),
     JBH_PRIVATE_WORKER:{async fetch(request){delivered.push(request);const p=await request.clone().json();return Response.json({schema:'jbh-private/jusspay-live-receipt@v1',received:true,livemode:true,orderId:p.orderId,eventId:p.eventId,state:'awaiting_owner_review',duplicate:false});}}
   });
   const {orderId,sessionId}=await paidOrder(h);

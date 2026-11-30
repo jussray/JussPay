@@ -32,11 +32,25 @@ test('sandbox pins the verified Beauty Co account identity in test mode only', (
   assert.match(runtimeVars, /"JBH_STRIPE_LIVE"\s*:\s*"false"/);
 });
 
+test('sandbox Durable Object migration history preserves deployed v1 and v2 tags', () => {
+  assert.ok(config.includes('{"tag":"v1","new_sqlite_classes":["BillingAccount"]}'));
+  assert.ok(config.includes('{"tag":"v2","new_sqlite_classes":["JbhOrderBook"]}'));
+  assert.ok(!config.includes('{"tag":"v1","new_sqlite_classes":["BillingAccount","JbhOrderBook"]}'));
+});
+
 test('preview Durable Objects are bound to isolated sandbox namespaces', () => {
   const previewBlock = config.slice(config.indexOf('"previews"'), config.lastIndexOf('"vars"'));
   assert.ok(previewBlock.includes('"durable_objects"'));
   assert.ok(previewBlock.includes('"name":"BILLING"'));
   assert.ok(previewBlock.includes('"name":"JBH_ORDERS"'));
+});
+
+
+test('sandbox receipt delivery is bound only to the isolated private receiver', () => {
+  assert.match(config, /"binding":"JBH_PRIVATE_WORKER","service":"jbh-private-payment-control-sandbox"/);
+  assert.ok(previewVars.includes('"JBH_JUSSPAY_RECEIPTS_ENABLED": "true"'));
+  assert.ok(runtimeVars.includes('"JBH_JUSSPAY_RECEIPTS_ENABLED": "true"'));
+  assert.doesNotMatch(config, /"service":"jbh-private-payment-control"/);
 });
 
 const productionConfig = await readFile(new URL('../wrangler.jsonc', import.meta.url), 'utf8');
