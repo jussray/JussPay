@@ -18,3 +18,11 @@ Reconcile current main, PR checks and serving release. Investigate new project-s
 ## Update format
 
 Record UTC date, scope, evidence references, exact revision, observed result, explicit unknowns, and next action. Deduplicate by repository/commit, run ID, or deployment ID. Record only non-sensitive repository evidence; keep email and Drive contents private. A checkpoint is not an authorization grant, credential store or substitute for tests.
+
+## 2026-12-01: central merchant routing candidate
+
+- Verified source baseline: `07185ff2bdc6512042568bcb0690625fb298f873`. Three local negative cases reproduced cross-merchant sandbox configuration before this fix; the full suite passed after the guard. Retest with `npm run check && npm test`.
+- A central server-side registry owns existing corporate and hair merchant attribution. Neither route can use the other's known merchant, and two test lanes in one Worker cannot claim the same account. TruthWeaver's existing proof and sandbox lanes reuse the core merchant pin. This does not enable any product, checkout, webhook or deployment.
+- StoryEngine is a mapping only. Bip and Parent Bridge require a separately verified Stripe binding; original and suspected-duplicate hair accounts are held outside routing. No fallback or credential lookup from untrusted inputs. Point Pickup and GitHub Sponsors are excluded.
+- Keep existing verified payment links and the registered Beauty webhook unchanged. A registered destination and a passing fixture are not proof of accepted provider delivery or durable order fulfillment. Before any new rollout, collect a redacted Beauty delivery receipt and demonstrate isolated Stripe test-mode delivery, refund handling and a single durable order after retry. Verify receipt transport separately from settlement.
+- Rollback before deployment: drop this candidate. After an authorized deployment, use a reviewed reversal that preserves paused or approved state, credentials and the receipt chain; do not roll back onto a historically armed release. No production configuration, charges, external delivery or account changes were made during this local pass.

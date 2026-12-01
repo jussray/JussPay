@@ -3,8 +3,9 @@
 // Prices mirror the inspected TruthWeaver report-catalog contract. No offer is
 // activated by this module; changes to this catalog require explicit review.
 import {boundedText,digest,fail,json,stripe} from './worker.mjs';
+import {STRIPE_MERCHANTS} from './merchant-routes.mjs';
 
-const MERCHANT='acct_1U4xNyRs4gw4sfJH';
+const MERCHANT=STRIPE_MERCHANTS.jussco.accountId;
 const OFFERS=Object.freeze({
   snapshot:{sku:'TW-SNAPSHOT-ONE',amount:1000},
   guide:{sku:'TW-GUIDE-NOTICE',amount:1500},

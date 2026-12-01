@@ -1,9 +1,10 @@
 // Isolated checkout creation proof. This route never creates live Stripe sessions.
 import {boundedText,digest,fail,json,stripe} from './worker.mjs';
+import {STRIPE_MERCHANTS} from './merchant-routes.mjs';
 
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const nonce=/^[A-Za-z0-9_-]{43}$/;
-const sandboxAccount='acct_1U4xNyRs4gw4sfJH';
+const sandboxAccount=STRIPE_MERCHANTS.jussco.accountId;
 const sessionId=/^cs_test_[A-Za-z0-9_]{1,180}$/;
 const fields=['offerKey','userId','analysisId','claimNonce'];
 const origin='https://truthweaver.jussco.company';
