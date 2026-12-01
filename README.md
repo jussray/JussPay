@@ -1,6 +1,10 @@
 # JussPay
 
-Cloudflare Worker billing foundation for Juss&Co. **Not live or activated.** The five catalog product mappings in `catalog-receipt.json` are inactive; no approved prices or fulfillment contracts are configured. This repository implements payment orchestration and access records; it does not implement the five applications themselves.
+Cloudflare Worker billing foundation for Juss&Co. **Infrastructure deployed; new payment activation remains disabled.** This repository implements payment orchestration and access records, not the applications themselves. Product attribution, approved offers, provider readiness, and verified fulfillment are separate release gates.
+
+## Merchant boundaries
+
+The company and hair-store payment lanes remain isolated. StoryEngine is mapped only; TruthWeaver is sandbox-only; family-product billing and other unverified merchant relationships remain on hold. No fallback merchant is authorized. Deployment identity does not prove successful webhook delivery, durable receipt persistence, or a completed customer purchase. Verify each outcome independently before claiming production readiness.
 
 ## Runtime contract
 
