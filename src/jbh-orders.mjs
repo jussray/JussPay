@@ -12,10 +12,11 @@ import {verifySignature,digest,stripe,json,fail,boundedText} from './worker.mjs'
 import {jbhVendorAdapters,liveVendorAuthority,vendorOwnerPlan} from './jbh-vendor-adapters.mjs';
 import {jbhConfigurationReview} from './jbh-preflight.mjs';
 import {jbhFounderApproved} from './jbh-live-policy.mjs';
+import {sandboxAccountConflicts, STRIPE_MERCHANTS} from './merchant-routes.mjs';
 
 // Juss Ray Beauty Co is the only permitted live merchant. Sandbox retains its own
 // account ID and never shares the live order book.
-export const JBH_LIVE_ACCOUNT='acct_1TfbELRp7J40bCrl';
+export const JBH_LIVE_ACCOUNT=STRIPE_MERCHANTS.jbh.accountId;
 export const JBH_EVENTS=new Set(['checkout.session.completed','checkout.session.async_payment_succeeded','checkout.session.async_payment_failed','checkout.session.expired','charge.refunded','charge.dispute.created']);
 const MAX_LINES=10,MAX_QTY=10;
 const REQUEST_ID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -49,6 +50,7 @@ export function jbhReady(env,webhook=false){
   const live=jbhLive(env);
   if(!new RegExp(`^(sk|rk)_${live?'live':'test'}_`).test(env.JBH_STRIPE_SECRET_KEY||''))fail(503,live?'jbh_live_key_required':'jbh_sandbox_key_required');
   if(!env.JBH_STRIPE_WEBHOOK_SECRET||!env.JBH_STRIPE_API_VERSION||!env.JBH_ORDERS||(!live&&!/^acct_[a-zA-Z0-9]+$/.test(env.JBH_TEST_ACCOUNT_ID||'')))fail(503,'jbh_not_configured');
+  if(!live&&sandboxAccountConflicts('jbh',env.JBH_TEST_ACCOUNT_ID,env))fail(503,'stripe_merchant_lane_conflict');
   if(!webhook){
     if(!env.JBH_STOREFRONT_KEY||env.JBH_STOREFRONT_KEY.length<32)fail(503,'jbh_not_configured');
     let origin;try{origin=new URL(env.JBH_STOREFRONT_ORIGIN).origin;}catch{fail(503,'jbh_not_configured');}

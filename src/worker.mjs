@@ -2,8 +2,9 @@ import {createTestOrder,planEntitlement,orderStatus,checkoutTestSubscription,che
 import {handleJbh,JbhOrderBook} from './jbh-orders.mjs';
 import {handleTruthWeaverProof} from './truthweaver-proof.mjs';
 import {handleTruthWeaverSandboxCheckout} from './truthweaver-sandbox-checkout.mjs';
+import {merchantRoute, sandboxAccountConflicts, STRIPE_MERCHANTS} from './merchant-routes.mjs';
 export {validatePurchase,JbhOrderBook};
-const ACCOUNT = 'acct_1U4xNyRs4gw4sfJH';
+const ACCOUNT = STRIPE_MERCHANTS.jussco.accountId;
 export const PRODUCTS = Object.freeze({promptos:'PromptOS',chief:'Chief',thinktank:'Think Tank',sol:'SolContinuity',fcr:'Founder Control Room',protect_one:'Juss Protect Me — Model One',protect_two:'Juss Protect Me 2 — Model Two',protect_one_business:'Juss Protect Me — Model One (Business)',protect_two_business:'Juss Protect Me 2 — Model Two (Business)'});
 export const PRODUCT_IDS=Object.freeze({promptos:'prod_VZSVPKfsqwNYrQ',chief:'prod_VZSVv3oRoIAd8k',thinktank:'prod_VZSV48t06PDhP6',sol:'prod_VZSVrCa3mDPDtl',fcr:'prod_VZSVoNjmYqE90K'});
 // Protect live plans, prepared for the Juss & Co merchant account (ACCOUNT
@@ -27,6 +28,7 @@ export function stripeConfiguration(env){
   if(env.STRIPE_LIVE==='true')return {accountId:ACCOUNT,products:PRODUCT_IDS};
   let config;try{config=JSON.parse(env.TEST_STRIPE_CONFIG||'null');}catch{fail(503,'sandbox_mapping_required');}
   if(!config || config.approved!==true || !/^acct_[a-zA-Z0-9]+$/.test(config.accountId||'') || typeof config.verificationReceipt!=='string' || !config.verificationReceipt.length || !config.products || Object.entries(config.products).some(([key,id])=>!Object.hasOwn(PRODUCTS,key)||!/^prod_[a-zA-Z0-9]+$/.test(id)))fail(503,'sandbox_mapping_required');
+  if(sandboxAccountConflicts('jussco',config.accountId,env))fail(503,'stripe_merchant_lane_conflict');
   return config;
 }
 const EVENTS = new Set(['checkout.session.completed','checkout.session.async_payment_succeeded','customer.subscription.created','customer.subscription.updated','customer.subscription.deleted','invoice.paid','invoice.payment_failed','charge.refunded','charge.dispute.created']);
@@ -52,7 +54,7 @@ export function plans(env){
   try{values=JSON.parse(env.APPROVED_PLANS || '{}');}catch{fail(503,'invalid_catalog');}
   if(!values || Array.isArray(values) || typeof values!=='object') fail(503,'invalid_catalog');
   for(const [product,p] of Object.entries(values)){
-    if(!Object.hasOwn(PRODUCTS,product) || p.approved!==true || !/^price_[a-zA-Z0-9]+$/.test(p.priceId || '') || !Array.isArray(p.entitlements) || !p.entitlements.length || p.entitlements.some(x=>typeof x!=='string'||!x.length||x.length>100) || !Number.isSafeInteger(p.unitAmount) || p.unitAmount<1 || !/^[a-z]{3}$/.test(p.currency || '') || !['month','year'].includes(p.interval) || typeof p.termsUrl!=='string' || !p.termsUrl.startsWith('https://')) fail(503,'unapproved_catalog');
+    if(!Object.hasOwn(PRODUCTS,product) || merchantRoute(product)?.lane!=='core' || p.approved!==true || !/^price_[a-zA-Z0-9]+$/.test(p.priceId || '') || !Array.isArray(p.entitlements) || !p.entitlements.length || p.entitlements.some(x=>typeof x!=='string'||!x.length||x.length>100) || !Number.isSafeInteger(p.unitAmount) || p.unitAmount<1 || !/^[a-z]{3}$/.test(p.currency || '') || !['month','year'].includes(p.interval) || typeof p.termsUrl!=='string' || !p.termsUrl.startsWith('https://')) fail(503,'unapproved_catalog');
     if(p.intro!==undefined && (
       typeof p.intro!=='object' || p.intro===null || Array.isArray(p.intro) ||
       p.intro.approved!==true || p.intro.firstInvoiceAmountMinor!==100 ||
