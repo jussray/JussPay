@@ -12,10 +12,12 @@
       {"name":"JBH_ORDERS","class_name":"JbhOrderBook"}
     ]
   },
-  "migrations": [
-    {"tag":"v1","new_sqlite_classes":["BillingAccount"]},
-    {"tag":"v2","new_sqlite_classes":["JbhOrderBook"]}
-  ],
+  // Reconcile existing SQLite namespaces declaratively; do not replay creation.
+  // Historical migrations: v1 BillingAccount; v2 JbhOrderBook.
+  "exports": {
+    "BillingAccount": {"type":"durable-object","storage":"sqlite"},
+    "JbhOrderBook": {"type":"durable-object","storage":"sqlite"}
+  },
   "services": [
     {"binding":"JBH_PRIVATE_WORKER","service":"jbh-private-payment-control-sandbox"}
   ],
