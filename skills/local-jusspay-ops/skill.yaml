@@ -1,0 +1,5 @@
+name: "local_jusspay_ops"
+title: "Local JussPay ops"
+description: "Operate JussPay as the portfolio payment OS without breaking its fail-closed laws, covering armed-state checks, the settings flip that deploys wipe, catalog and checkout gates, and the release check. Use for any JussPay or storefront payment question, arming step, deploy follow-up or checkout failure."
+category: "Work and knowledge"
+include_in_prompt: true
