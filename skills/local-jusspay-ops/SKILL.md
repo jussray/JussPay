@@ -47,3 +47,9 @@
 - Use `muse.connector_search` to find other connectors and `muse.skill_search` to find related skills.
 
 - If nothing here fits, look on the web for a maintained API or MCP server and set it up with [Custom Connectors and MCPs](/opt/muse/skills/custom-connector-setup/SKILL.md), or build a custom connector.
+
+## Executable enforcement
+
+- Armed-state sentinel: `python3 ~/workspace/jbh-armed-sentinel/witness.py` (read-only; also runs daily as cron `jbh-armed-state-sentinel`, reports changes only). It reads the live storefront version + probes, the jusspay and receiver Worker bindings by name/presence, and the vendor-stamp freshness window.
+- Release check: JussPay repo `scripts/check-jbh-release.mjs` — its check logic is covered by `test/jbh-release-check.test.mjs` (`node --test test/jbh-release-check.test.mjs`). Its live mode additionally requires operator env (CF_ACCOUNT_ID, CF_READ_TOKEN, EXPECTED_RELEASE_SHA, CF_STOREFRONT_WORKER) and is not runnable from an agent seat without those; never substitute a guessed token.
+- Last run (2026-12-02): witness executed — conforming: False, 11 failing checks (the three known stacked blockers: storefront flag false, missing founder-approval/emergency bindings, unconfigured private-receipt lane; live catalog still jusspay_unavailable with 0 products); it also caught the storefront deployed SHA moving to 0c58c5c9df4d (the PR #164 merge deploy). Vendor stamp presumed 2026-11-28, 3.27 days remaining at run time. Release-check tests 16/16 on JussPay main @ 51e7cb9 (which matches the deployed worker's RELEASE_SHA). Logs: ~/workspace/ecosystem-build-20261202/skills-runtime/jusspay-witness-run.txt and jusspay-release-check-test.txt.
