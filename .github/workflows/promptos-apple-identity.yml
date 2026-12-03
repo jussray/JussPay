@@ -2,9 +2,9 @@ name: JussPay PromptOS Apple Identity
 on:
   push:
     branches: [feat/apple-promptos-identity-20261203, main]
-    paths: ['src/auth-apple.mjs', 'src/worker.mjs', 'test/auth-apple.test.mjs', 'test/apple-entitlement-read.test.mjs', '.github/workflows/promptos-apple-identity.yml']
+    paths: ['src/auth-apple.mjs', 'src/worker.mjs', 'test/auth-apple.test.mjs', 'test/apple-entitlement-read.test.mjs', 'test/apple-binding-config.test.mjs', 'wrangler.promptos-apple.candidate.jsonc', 'wrangler.promptos-sandbox.jsonc', '.github/workflows/promptos-apple-identity.yml']
   pull_request:
-    paths: ['src/auth-apple.mjs', 'src/worker.mjs', 'test/auth-apple.test.mjs', 'test/apple-entitlement-read.test.mjs', '.github/workflows/promptos-apple-identity.yml']
+    paths: ['src/auth-apple.mjs', 'src/worker.mjs', 'test/auth-apple.test.mjs', 'test/apple-entitlement-read.test.mjs', 'test/apple-binding-config.test.mjs', 'wrangler.promptos-apple.candidate.jsonc', 'wrangler.promptos-sandbox.jsonc', '.github/workflows/promptos-apple-identity.yml']
 permissions:
   contents: read
 env:
@@ -24,6 +24,6 @@ jobs:
         with:
           node-version: '22'
       - name: Verify scoped identity contract
-        run: node --check src/auth-apple.mjs && node --test test/auth-apple.test.mjs test/apple-entitlement-read.test.mjs
+        run: node --check src/auth-apple.mjs && node --test test/auth-apple.test.mjs test/apple-entitlement-read.test.mjs test/apple-binding-config.test.mjs
       - name: Existing repository verification
         run: npm run check && npm test
