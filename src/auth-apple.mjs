@@ -19,7 +19,7 @@ export async function verifyPromptosAppleIdentity(token,env,{product,operation,c
   try{
     const budget=AbortSignal.timeout(identityDeadlineMs);
     const signal=deadline?AbortSignal.any([budget,deadline]):budget;
-    const r=await untilAborted(()=>env.PROMPTOS_APPLE_AUTH.fetch(new Request(endpoint,{method:'POST',headers:{authorization:'Bearer '+token,'content-type':'application/json'},body:JSON.stringify({audience:'jusspay',product:'promptos'}),redirect:'error',signal})),signal);
+    const r=await untilAborted(()=>env.PROMPTOS_APPLE_AUTH.fetch(new Request(endpoint,{method:'POST',headers:{authorization:'Bearer '+token,'content-type':'application/json'},body:JSON.stringify({audience:'jusspay',product:'promptos'}),redirect:'manual',signal})),signal);
     if(r.redirected||!r.ok)return json({error:[401,403].includes(r.status)?'invalid_identity':'identity_unavailable'},[401,403].includes(r.status)?401:503);
     if(!r.body)return json({error:'invalid_identity'},401);
     const reader=r.body.getReader(),decoder=new TextDecoder('utf-8',{fatal:true});let text='',size=0;

@@ -7,3 +7,5 @@ The candidate billing worker exposes an opt-in, exact-URL GET entitlement read t
 Rollback: omit this candidate from the release. No storage or production settings were changed by staging it.
 
 The isolated identity adapter bounds the entire private request and response body to three seconds. A timeout or dropped response returns an identity-unavailable error and does not fall back to another identity or authorize a payment. The deadline is not proof of a live service binding or production activation.
+
+The identity request uses manual redirect handling for Worker service-binding compatibility. Any redirected or non-success response is rejected without following the redirect; the fixed verifier destination, product scope, deadline and response validation remain unchanged. The local Worker rehearsal supplied for the original candidate is synthetic evidence, not deployed service-binding proof.
