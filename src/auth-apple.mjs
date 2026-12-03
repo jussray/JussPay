@@ -1,4 +1,4 @@
-// Isolated identity adapter. Not mounted in the billing worker; never grants an entitlement.
+// Scoped identity verifier; the separate read-only billing route evaluates existing entitlements.
 const identityDeadlineMs=3000;
 function untilAborted(start,signal){
   signal.throwIfAborted();

@@ -24,6 +24,6 @@ jobs:
         with:
           node-version: '22'
       - name: Verify scoped identity contract
-        run: node --check src/auth-apple.mjs && node --test test/auth-apple.test.mjs
+        run: node --check src/auth-apple.mjs && node --test test/auth-apple.test.mjs test/apple-entitlement-read.test.mjs
       - name: Existing repository verification
         run: npm run check && npm test

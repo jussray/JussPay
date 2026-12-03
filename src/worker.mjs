@@ -3,6 +3,7 @@ import {handleJbh,JbhOrderBook} from './jbh-orders.mjs';
 import {handleTruthWeaverProof} from './truthweaver-proof.mjs';
 import {handleTruthWeaverSandboxCheckout} from './truthweaver-sandbox-checkout.mjs';
 import {merchantRoute, sandboxAccountConflicts, STRIPE_MERCHANTS} from './merchant-routes.mjs';
+import {verifyPromptosAppleIdentity} from './auth-apple.mjs';
 export {validatePurchase,JbhOrderBook};
 const ACCOUNT = STRIPE_MERCHANTS.jussco.accountId;
 export const PRODUCTS = Object.freeze({promptos:'PromptOS',chief:'Chief',thinktank:'Think Tank',sol:'SolContinuity',fcr:'Founder Control Room',protect_one:'Juss Protect Me — Model One',protect_two:'Juss Protect Me 2 — Model Two',protect_one_business:'Juss Protect Me — Model One (Business)',protect_two_business:'Juss Protect Me 2 — Model Two (Business)'});
@@ -106,6 +107,20 @@ export async function boundedText(request,limit){
 async function routeUser(env,subject,path,body){return env.BILLING.get(env.BILLING.idFromName(`${env.STRIPE_LIVE==='true'?'live':'test'}:${subject}`)).fetch(new Request(`https://billing.internal${path}`,{method:'POST',body:JSON.stringify({...body,subject})}));}
 export default {async fetch(request,env){try{
   const url=new URL(request.url);
+  // Opt-in read-only identity lane; never use this identity for generic billing auth.
+  if(url.pathname==='/entitlements/promptos/apple'){
+    if(url.href!=='https://jusspay.internal/entitlements/promptos/apple')return json({error:'not_found'},404);
+    if(request.method!=='GET')return json({error:'method_not_allowed'},405);
+    if(env.JUSSPAY_PROMPTOS_APPLE_ENTITLEMENTS_ENABLED!=='true')return json({error:'identity_unavailable'},503);
+    const authorization=request.headers.get('authorization')||'';
+    if(!authorization.startsWith('Bearer '))return json({error:'invalid_identity'},401);
+    const verified=await verifyPromptosAppleIdentity(authorization.slice(7),env,{product:'promptos',operation:'read_entitlements',deadline:request.signal});
+    if(!verified.ok)return verified;
+    const {subject,expiresAt}=await verified.json();
+    if(expiresAt<=Date.now()/1000)return json({error:'invalid_identity'},401);
+    ready(env);
+    return routeUser(env,subject,'/entitlements/promptos/apple',{expiresAt});
+  }
   // Site bridge is deliberately sandbox-only, including when bound to the wrong worker.
   if(url.pathname.startsWith('/site-sandbox/')){
     if(env.STRIPE_LIVE!=='false'||! /^(?:sk|rk)_test_/.test(env.STRIPE_SECRET_KEY||''))return json({error:'sandbox_only'},503);
@@ -194,6 +209,17 @@ export class BillingAccount {
   async handle(request){try{
     const input=await request.json();const path=new URL(request.url).pathname;
     const existing=await this.state.storage.get('subject');
+    // Read-only branch must precede the legacy owner creation path.
+    if(path==='/entitlements/promptos/apple'){
+      if(request.url!=='https://billing.internal/entitlements/promptos/apple'||request.method!=='POST')fail(404,'not_found');
+      if(this.env.JUSSPAY_PROMPTOS_APPLE_ENTITLEMENTS_ENABLED!=='true'||this.env.JUSSPAY_PROMPTOS_APPLE_IDENTITY_ENABLED!=='true')fail(503,'identity_unavailable');
+      if(typeof input.subject!=='string'||input.subject.length>200||!/^https:\/\/appleid\.apple\.com#[A-Za-z0-9._-]+$/.test(input.subject)||!Number.isSafeInteger(input.expiresAt)||input.expiresAt<=Date.now()/1000)fail(401,'invalid_identity');
+      if(existing===undefined||existing===null)return json({entitlements:[]});
+      if(existing!==input.subject)fail(403,'identity_mismatch');
+      const entitlements=await this.readEntitlements('promptos');
+      if(input.expiresAt<=Date.now()/1000)fail(401,'invalid_identity');
+      return json({entitlements});
+    }
     if(existing && existing!==input.subject) fail(403,'identity_mismatch');
     if(!existing)await this.state.storage.put('subject',input.subject);
     if(path==='/event')return await this.event(input);
@@ -310,11 +336,12 @@ export class BillingAccount {
     return json({url:s.url,...(p.intro?{billingMode:'test',firstInvoiceAmountMinor:100,renewalAmountMinor:p.unitAmount,
       currency:'usd',interval:'month',termsUrl:p.termsUrl}: {})});
   }catch(e){return json({error:e.status?e.message:'internal_error'},e.status||500);}}
-  async readEntitlements(){
+  async readEntitlements(productFilter=null){
     if(await this.state.storage.get('suspended'))return [];
     const rows=await this.state.storage.list({prefix:'subscription:'});const now=Date.now()/1000;const catalog=plans(this.env);
     const result=[];const customer=await this.state.storage.get('customer');
     for(const [key,row] of rows){
+      if(productFilter!==null&&row?.product!==productFilter)continue;
       const plan=Object.hasOwn(catalog,row.product)?catalog[row.product]:null;
       if(!row.active||!(row.until>now)||!plan||plan.priceId!==row.priceId)continue;
       if(plan.intro?.tax){
