@@ -2,9 +2,9 @@ name: JussPay PromptOS Apple Identity
 on:
   push:
     branches: [feat/apple-promptos-identity-20261203, main]
-    paths: ['src/auth-apple.mjs', 'test/auth-apple.test.mjs', '.github/workflows/promptos-apple-identity.yml']
+    paths: ['src/auth-apple.mjs', 'src/worker.mjs', 'test/auth-apple.test.mjs', 'test/apple-entitlement-read.test.mjs', '.github/workflows/promptos-apple-identity.yml']
   pull_request:
-    paths: ['src/auth-apple.mjs', 'test/auth-apple.test.mjs', '.github/workflows/promptos-apple-identity.yml']
+    paths: ['src/auth-apple.mjs', 'src/worker.mjs', 'test/auth-apple.test.mjs', 'test/apple-entitlement-read.test.mjs', '.github/workflows/promptos-apple-identity.yml']
 permissions:
   contents: read
 env:
