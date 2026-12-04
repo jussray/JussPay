@@ -17,15 +17,26 @@ const consent=Object.freeze({
 
 function scenario({intro=plan.intro,renewalConsent=consent,invalidCoupon=false,firstInvoicePaid=true,
   sessionTotal=100,invoiceTotal=100,invoicePrice=plan.priceId,wrongMode=false,live=false,
-  app=product, renewal=plan.unitAmount, entitlements=plan.entitlements}={}) {
+  app=product,sku=app,renewal=plan.unitAmount,entitlements=sku==='exact_match'?['exact_match.membership']:plan.entitlements,
+  sharedCoupon=false,renewalOverrides={}}={}) {
   const {env,billing,state}=combinedEnv({subject:'person-a'});
+  const exact=sku==='exact_match';
+  const stripeProduct=exact?'prod_exactmatchsandbox':PRODUCT_IDS[sku];
   const config={...plan,intro,unitAmount:renewal,entitlements};
-  env.APPROVED_PLANS=JSON.stringify({[app]:config});
+  env.APPROVED_PLANS=JSON.stringify({[sku]:config});
+  if(exact){
+    env.EXACT_MATCH_SANDBOX_ENABLED='true';
+    env.EXACT_MATCH_SANDBOX_CHECKOUT_ENABLED='true';
+    const mapping=JSON.parse(env.TEST_STRIPE_CONFIG);
+    mapping.products[sku]=stripeProduct;
+    env.TEST_STRIPE_CONFIG=JSON.stringify(mapping);
+  }
   env.INTRODUCTORY_OFFERS_ENABLED='true';
   if(live){env.STRIPE_LIVE='true';env.LIVE_INTRODUCTORY_OFFERS_ENABLED='true';env.STRIPE_SECRET_KEY='sk_live_FIXTURE';}
   env.APP_ORIGIN='https://merchant.example';
   const calls=[];
   let latestInvoice='in_first';
+  const firstEnd=Math.floor(Date.now()/1000)+3600, renewalEnd=firstEnd+3600;
   env.STRIPE_FETCH=async (url,options={})=>{
     const path=new URL(url).pathname;const method=options.method||'GET';
     const params=options.body||new URLSearchParams();
@@ -36,13 +47,13 @@ function scenario({intro=plan.intro,renewalConsent=consent,invalidCoupon=false,f
     if(path==='/v1/customers/cus_persona')return Response.json({id:'cus_persona',livemode:live,metadata:{jusspay_subject:'person-a'}});
     if(path==='/v1/prices/price_introrenewal')return Response.json({
       id:plan.priceId,active:true,livemode:live,unit_amount:renewal,currency:'usd',
-      tax_behavior:'inclusive',product:{id:PRODUCT_IDS[app],active:true,livemode:live,tax_code:'txcd_10105001'},
+      tax_behavior:'inclusive',product:{id:stripeProduct,active:true,livemode:live,tax_code:'txcd_10105001'},
       recurring:{interval:'month',interval_count:1,usage_type:'licensed'}
     });
     if(path==='/v1/coupons/coupon_intro_once')return Response.json({
       id:'coupon_intro_once',valid:true,livemode:live,duration:invalidCoupon?'forever':'once',
       amount_off:renewal-100,currency:'usd',percent_off:null,
-      applies_to:{products:[PRODUCT_IDS[app]]}
+      applies_to:{products:sharedCoupon?[stripeProduct,'prod_other']:[stripeProduct]}
     });
     if(path==='/v1/checkout/sessions/cs_intro')return Response.json({
       id:'cs_intro',customer:'cus_persona',status:'open',mode:'subscription',
@@ -52,21 +63,28 @@ function scenario({intro=plan.intro,renewalConsent=consent,invalidCoupon=false,f
       livemode:live,amount_total:sessionTotal,automatic_tax:{enabled:true,status:'requires_location_inputs'},billing_address_collection:'required',url:'https://checkout.stripe.com/c/test_intro'});
     if(path==='/v1/subscriptions/sub_intro')return Response.json({
       id:'sub_intro',customer:'cus_persona',status:'active',latest_invoice:latestInvoice,automatic_tax:{enabled:true},
-      metadata:{jusspay_subject:'person-a',jusspay_product:app,jusspay_intro:'usd_100_first_month_v1'},
-      items:{data:[{quantity:1,price:{id:plan.priceId},current_period_end:Date.now()/1000+3600}]}
+      metadata:{jusspay_subject:'person-a',jusspay_product:sku,jusspay_intro:'usd_100_first_month_v1'},
+      items:{data:[{quantity:1,price:{id:plan.priceId},current_period_end:latestInvoice==='in_first'?firstEnd:renewalEnd}]}
     });
     if(path==='/v1/invoices/in_first')return Response.json({
       id:'in_first',customer:'cus_persona',subscription:wrongMode?'sub_other':'sub_intro',
       livemode:live,status:firstInvoicePaid?'paid':'open',billing_reason:'subscription_create',
       currency:'usd',total:invoiceTotal,amount_paid:firstInvoicePaid?invoiceTotal:0,
       amount_remaining:firstInvoicePaid?0:invoiceTotal,automatic_tax:{enabled:true,status:'complete'},
-      lines:{has_more:false,data:[{quantity:1,price:{id:invoicePrice}}]}
+      lines:{has_more:false,data:[{quantity:1,price:{id:invoicePrice},period:{end:firstEnd}}]}
+    });
+    if(path==='/v1/invoices/in_renewal')return Response.json({
+      id:'in_renewal',customer:'cus_persona',parent:{subscription_details:{subscription:'sub_intro'}},
+      livemode:false,status:'paid',billing_reason:'subscription_cycle',
+      currency:'usd',total:1900,amount_paid:1900,amount_remaining:0,automatic_tax:{enabled:true,status:'complete'},
+      lines:{has_more:false,data:[{quantity:1,pricing:{price_details:{price:plan.priceId}},period:{end:renewalEnd}}]},
+      ...renewalOverrides
     });
     throw new Error('Unexpected provider call '+path);
   };
   const checkout=()=>worker.fetch(new Request('https://billing.example/checkout',{
     method:'POST',headers:{authorization:'Bearer person-a','Content-Type':'application/json'},
-    body:JSON.stringify({product:app,introConsent:renewalConsent,unitAmount:1,priceId:'price_attacker'})
+    body:JSON.stringify({product:sku,introConsent:renewalConsent,unitAmount:1,priceId:'price_attacker'})
   }),env);
   const ev=(id='evt_first')=>billing.event({event:{id,type:'invoice.paid',data:{object:{
     customer:'cus_persona',subscription:'sub_intro'
@@ -342,4 +360,134 @@ test('introductory checkout without approved inclusive tax cannot create a sessi
   assert.equal(response.status,503);
   assert.equal((await response.json()).error,'introductory_tax_configuration_required');
   assert.equal(s.calls.length,0);
+});
+
+test('Exact Match never opens checkout without the explicit sandbox enable and approved intro',async()=>{
+  for(const change of [
+    s=>{delete s.env.EXACT_MATCH_SANDBOX_ENABLED;},
+    s=>{s.env.STRIPE_LIVE='true';},
+    s=>{s.env.APPROVED_PLANS=JSON.stringify({exact_match:{...plan,intro:undefined,entitlements:['exact_match.membership']}});},
+    s=>{s.env.APPROVED_PLANS=JSON.stringify({exact_match:{...plan,entitlements:['reconciliation.reviewer']}});},
+  ]){
+    const s=scenario({sku:'exact_match'});
+    change(s);
+    assert.ok((await s.checkout()).status>=400);
+    assert.equal(s.calls.length,0);
+  }
+});
+
+test('Exact Match requires its own Stripe product and a once-only single-product coupon',async()=>{
+  const s=scenario({sku:'exact_match'});
+  const mapping=JSON.parse(s.env.TEST_STRIPE_CONFIG);
+  mapping.products.exact_match=mapping.products.promptos;
+  s.env.TEST_STRIPE_CONFIG=JSON.stringify(mapping);
+  assert.equal((await s.checkout()).status,503);
+  assert.equal(s.calls.length,0);
+  const shared=scenario({sku:'exact_match',sharedCoupon:true});
+  assert.equal((await shared.checkout()).status,503);
+  assert.ok(!shared.calls.some(x=>x.path==='/v1/checkout/sessions'));
+});
+
+test('Exact Match mocked Stripe lifecycle grants only membership after exact first invoice',async()=>{
+  const s=scenario({sku:'exact_match'});
+  const start=await s.checkout();
+  assert.equal(start.status,200);
+  const offer=await start.json();
+  assert.deepEqual([offer.billingMode,offer.firstInvoiceAmountMinor,offer.renewalAmountMinor],['test',100,1900]);
+  assert.deepEqual(await s.billing.readEntitlements(),[]);
+  await s.ev();
+  const rows=await s.billing.readEntitlements();
+  assert.equal(rows.length,1);
+  assert.deepEqual(rows[0].entitlements,['exact_match.membership']);
+  s.renew();
+  assert.equal((await s.ev('evt_exact_renewal')).status,200);
+  assert.ok((await s.billing.readEntitlements())[0].until>rows[0].until);
+  assert.equal(s.calls.filter(x=>x.path==='/v1/checkout/sessions').length,1);
+  assert.equal((await s.checkout()).status,409);
+  const refund={id:'evt_exact_refund',type:'charge.refunded',data:{object:{customer:'cus_persona'}}};
+  assert.equal((await s.billing.event({event:refund,customerId:'cus_persona',subject:'person-a'})).status,200);
+  await s.ev('evt_exact_retry');
+  assert.deepEqual(await s.billing.readEntitlements(),[]);
+});
+
+test('pause stops new Exact Match checkout but preserves verified membership and renewal processing',async()=>{
+  const s=scenario({sku:'exact_match'});
+  assert.equal((await s.checkout()).status,200);
+  await s.ev();
+  const existing=(await s.billing.readEntitlements())[0];
+  assert.ok(existing);
+  s.env.EXACT_MATCH_SANDBOX_CHECKOUT_ENABLED='false';
+  assert.equal((await s.checkout()).status,503);
+  s.renew();
+  assert.equal((await s.ev('evt_exact_paused_renewal')).status,200);
+  assert.ok((await s.billing.readEntitlements())[0].until>existing.until);
+  assert.equal(s.calls.filter(x=>x.path==='/v1/checkout/sessions').length,1);
+});
+
+
+test('Exact Match refuses a live key in sandbox before any Stripe call',async()=>{
+  const s=scenario({sku:'exact_match'});
+  s.env.STRIPE_SECRET_KEY=['sk','live','fixture'].join('_');
+  assert.ok((await s.checkout()).status>=400);
+  assert.equal(s.calls.length,0);
+});
+
+test('Exact Match does not increase paid-through time for unpaid, discounted or unrelated renewal invoices',async()=>{
+  for(const renewalOverrides of [
+    {status:'open',amount_paid:0,amount_remaining:1900},
+    {amount_paid:1,total:1},
+    {livemode:true},
+    {billing_reason:'subscription_update'},
+    {parent:{subscription_details:{subscription:'sub_other'}}},
+    {automatic_tax:{enabled:true,status:'requires_location_inputs'}},
+    {lines:{has_more:false,data:[{quantity:1,price:{id:plan.priceId},period:{end:1}}]}},
+  ]){
+    const s=scenario({sku:'exact_match',renewalOverrides});
+    assert.equal((await s.checkout()).status,200);
+    assert.equal((await s.ev()).status,200);
+    const [{until}]=await s.billing.readEntitlements();
+    s.renew();
+    assert.equal((await s.ev('evt_renewal_rejected')).status,200);
+    assert.equal((await s.billing.readEntitlements())[0].until,until);
+  }
+});
+
+test('a paused Exact Match sandbox keeps the offer listed but never advertises checkout',async()=>{
+  const s=scenario({sku:'exact_match'});
+  s.env.EXACT_MATCH_SANDBOX_CHECKOUT_ENABLED='false';
+  const r=await worker.fetch(new Request('https://billing.example/catalog'),s.env);
+  const row=(await r.json()).find(item=>item.id==='exact_match');
+  assert.equal(row.offerConfigured,true);
+  assert.equal(row.purchaseStatus,'unavailable');
+  const offer=await worker.fetch(new Request('https://billing.example/offer?product=exact_match',{headers:{authorization:'Bearer person-a'}}),s.env);
+  assert.equal(offer.status,503);
+  assert.equal((await s.checkout()).status,503);
+  assert.deepEqual(s.calls,[]);
+});
+
+test('intro offer with a non-test key fails closed before any payment provider request',async()=>{
+  const s=scenario();
+  s.env.STRIPE_SECRET_KEY=['sk','live','fixture'].join('_');
+  const r=await worker.fetch(new Request('https://billing.example/catalog'),s.env);
+  assert.equal((await r.json()).find(item=>item.id==='promptos').purchaseStatus,'unavailable');
+  assert.equal((await s.checkout()).status,503);
+  assert.deepEqual(s.calls,[]);
+});
+
+test('introductory coupons with multiple product scopes cannot create a checkout',async()=>{
+  const s=scenario({sharedCoupon:true});
+  const r=await s.checkout();
+  assert.equal(r.status,503);
+  assert.equal((await r.json()).error,'introductory_discount_mismatch');
+  assert.ok(!s.calls.some(x=>x.path==='/v1/checkout/sessions'));
+});
+
+test('catalog does not advertise an intro that is missing approved tax configuration',async()=>{
+  const intro={...plan.intro};
+  delete intro.tax;
+  const s=scenario({intro});
+  const r=await worker.fetch(new Request('https://billing.example/catalog'),s.env);
+  assert.equal((await r.json()).find(item=>item.id==='promptos').purchaseStatus,'unavailable');
+  assert.equal((await s.checkout()).status,503);
+  assert.deepEqual(s.calls,[]);
 });

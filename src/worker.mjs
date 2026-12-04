@@ -9,7 +9,10 @@ const SITE_BILLING = Object.freeze({
   promptos: {prefix:'PROMPTOS_SITE_BILLING', origin:'https://promptos.foundercontrolroom.org', path:'/account', entitlement:'promptos.personal_prompts'},
   chief: {prefix:'CHIEF_SITE_BILLING', origin:'https://chief.jussco.chatgpt.site', path:'/app/billing'},
 });
-export const PRODUCTS = Object.freeze({promptos:'PromptOS',chief:'Chief',thinktank:'Think Tank',sol:'SolContinuity',fcr:'Founder Control Room',protect_one:'Juss Protect Me — Model One',protect_two:'Juss Protect Me 2 — Model Two',protect_one_business:'Juss Protect Me — Model One (Business)',protect_two_business:'Juss Protect Me 2 — Model Two (Business)'});
+const EXACT_MATCH='exact_match';
+const EXACT_MATCH_ENTITLEMENT='exact_match.membership';
+const exactSandbox=env=>env.STRIPE_LIVE==='false'&&testKey(env)&&env.EXACT_MATCH_SANDBOX_ENABLED==='true';
+export const PRODUCTS = Object.freeze({promptos:'PromptOS',chief:'Chief',thinktank:'Think Tank',sol:'SolContinuity',fcr:'Founder Control Room',exact_match:'Exact Match Engine',protect_one:'Juss Protect Me — Model One',protect_two:'Juss Protect Me 2 — Model Two',protect_one_business:'Juss Protect Me — Model One (Business)',protect_two_business:'Juss Protect Me 2 — Model Two (Business)'});
 export const PRODUCT_IDS=Object.freeze({promptos:'prod_VZSVPKfsqwNYrQ',chief:'prod_VZSVv3oRoIAd8k',thinktank:'prod_VZSV48t06PDhP6',sol:'prod_VZSVrCa3mDPDtl',fcr:'prod_VZSVoNjmYqE90K'});
 // Protect live plans, prepared for the Juss & Co merchant account (ACCOUNT
 // above) by the founder pricing decision of 2026-11-28: everyday
@@ -32,6 +35,11 @@ export function stripeConfiguration(env){
   if(env.STRIPE_LIVE==='true')return {accountId:ACCOUNT,products:PRODUCT_IDS};
   let config;try{config=JSON.parse(env.TEST_STRIPE_CONFIG||'null');}catch{fail(503,'sandbox_mapping_required');}
   if(!config || config.approved!==true || !/^acct_[a-zA-Z0-9]+$/.test(config.accountId||'') || typeof config.verificationReceipt!=='string' || !config.verificationReceipt.length || !config.products || Object.entries(config.products).some(([key,id])=>!Object.hasOwn(PRODUCTS,key)||!/^prod_[a-zA-Z0-9]+$/.test(id)))fail(503,'sandbox_mapping_required');
+  const exact=config.products[EXACT_MATCH];
+  if(exactSandbox(env)&&exact&&(
+    Object.values(PRODUCT_IDS).includes(exact) ||
+    Object.entries(config.products).some(([sku,id])=>sku!==EXACT_MATCH&&id===exact)
+  ))fail(503,'exact_match_product_not_isolated');
   if(sandboxAccountConflicts('jussco',config.accountId,env))fail(503,'stripe_merchant_lane_conflict');
   return config;
 }
@@ -57,8 +65,12 @@ export function plans(env){
   let values;
   try{values=JSON.parse(env.APPROVED_PLANS || '{}');}catch{fail(503,'invalid_catalog');}
   if(!values || Array.isArray(values) || typeof values!=='object') fail(503,'invalid_catalog');
+  if(!exactSandbox(env))delete values[EXACT_MATCH];
   for(const [product,p] of Object.entries(values)){
     if(!Object.hasOwn(PRODUCTS,product) || merchantRoute(product)?.lane!=='core' || p.approved!==true || !/^price_[a-zA-Z0-9]+$/.test(p.priceId || '') || !Array.isArray(p.entitlements) || !p.entitlements.length || p.entitlements.some(x=>typeof x!=='string'||!x.length||x.length>100) || !Number.isSafeInteger(p.unitAmount) || p.unitAmount<1 || !/^[a-z]{3}$/.test(p.currency || '') || !['month','year'].includes(p.interval) || typeof p.termsUrl!=='string' || !p.termsUrl.startsWith('https://')) fail(503,'unapproved_catalog');
+    if(product===EXACT_MATCH&&(p.unitAmount!==1900||p.currency!=='usd'||p.interval!=='month'||
+       p.entitlements.length!==1||p.entitlements[0]!==EXACT_MATCH_ENTITLEMENT||
+       !p.intro?.tax))fail(503,'invalid_exact_match_subscription');
     if(p.intro!==undefined && (
       typeof p.intro!=='object' || p.intro===null || Array.isArray(p.intro) ||
       p.intro.approved!==true || p.intro.firstInvoiceAmountMinor!==100 ||
@@ -72,18 +84,19 @@ export function plans(env){
 }
 // Plan eligibility only; this does not prove provider or checkout readiness.
 export function catalogOfferAvailable(product,plan,env){
-  return Boolean(Object.hasOwn(PRODUCTS,product)&&plan&&(!requiresIntro(env)||plan.intro)&&
-    (!plan.intro||(plan.intro.tax&&introEnabled(env))));
+  if(!plan || !Object.hasOwn(PRODUCTS,product) || (product===EXACT_MATCH&&(!exactSandbox(env)||env.EXACT_MATCH_SANDBOX_CHECKOUT_ENABLED!=='true')))return false;
+  if(!plan.intro)return product!=='promptos'&&!requiresIntro(env);
+  return Boolean(plan.intro.tax&&introEnabled(env));
 }
 function ready(env,webhook=false){stripeConfiguration(env);if(!env.STRIPE_SECRET_KEY || !env.STRIPE_WEBHOOK_SECRET || !env.STRIPE_API_VERSION || !env.BILLING || !['true','false'].includes(env.STRIPE_LIVE))fail(503,'billing_not_configured');if(!webhook&&(!env.AUTH || !env.APP_ORIGIN || !env.APP_ORIGIN.startsWith('https://') || new URL(env.APP_ORIGIN).origin!==env.APP_ORIGIN)) fail(503,'billing_not_configured');}
 function validAutomaticTax(session){
   return session.automatic_tax?.enabled===true && session.billing_address_collection==='required' && session.automatic_tax.status!=='failed';
 }
 function introEnabled(env){
-  return env.STRIPE_LIVE==='true'?env.LIVE_INTRODUCTORY_OFFERS_ENABLED==='true':env.STRIPE_LIVE==='false'&&env.INTRODUCTORY_OFFERS_ENABLED==='true';
+  return env.STRIPE_LIVE==='true'?env.LIVE_INTRODUCTORY_OFFERS_ENABLED==='true':env.STRIPE_LIVE==='false'&&env.INTRODUCTORY_OFFERS_ENABLED==='true'&&testKey(env);
 }
 function requiresIntro(env){
-  return env.STRIPE_LIVE==='true'||introEnabled(env);
+  return env.STRIPE_LIVE==='true'||env.INTRODUCTORY_OFFERS_ENABLED==='true';
 }
 function introOffer(plan,env){
   return {billingMode:env.STRIPE_LIVE==='true'?'live':'test',firstInvoiceAmountMinor:100,renewalAmountMinor:plan.unitAmount,currency:'usd',interval:'month',termsUrl:plan.termsUrl};
@@ -93,6 +106,19 @@ function validIntroCheckout(session,env){
     session.amount_total===100 && typeof session.url==='string' &&
     session.url.startsWith('https://checkout.stripe.com/') &&
     validAutomaticTax(session);
+}
+// The latest subscription period is not payment evidence. An Exact Match renewal
+// can extend access only through its fully paid, same-subscription sandbox invoice.
+function exactMatchRenewal(invoice,invoiceId,customerId,subscription,plan,until){
+  const parent=typeof invoice.subscription==='string'?invoice.subscription:invoice.parent?.subscription_details?.subscription;
+  const lines=invoice.lines?.data;
+  const line=Array.isArray(lines)&&lines.length===1?lines[0]:null;
+  const price=line?.price?.id||line?.pricing?.price_details?.price;
+  return invoice.id===invoiceId&&invoice.customer===customerId&&parent===subscription&&
+    invoice.livemode===false&&invoice.status==='paid'&&invoice.billing_reason==='subscription_cycle'&&
+    invoice.currency==='usd'&&invoice.total===plan.unitAmount&&invoice.amount_paid===plan.unitAmount&&
+    invoice.amount_remaining===0&&invoice.automatic_tax?.enabled===true&&invoice.automatic_tax.status==='complete'&&
+    invoice.lines?.has_more===false&&line?.quantity===1&&price===plan.priceId&&line.period?.end===until;
 }
 export async function stripe(env,path,method='GET',data,key){
   const headers={'authorization':`Bearer ${env.STRIPE_SECRET_KEY}`,'Stripe-Version':env.STRIPE_API_VERSION};
@@ -182,7 +208,7 @@ export default {async fetch(request,env){try{
     return json({service:'JussPay',configured,livePaymentsVerified:false},configured?200:503);
   }
   if(url.pathname==='/catalog' && request.method==='GET'){
-    const catalog=plans(env);let operational=true;try{ready(env);if(env.APPROVED_REFUND_POLICY!=='account_hold')fail(503,'refund_policy_not_approved');}catch{operational=false;}return json(Object.entries(PRODUCTS).map(([id,name])=>({
+    const catalog=plans(env);let operational=true;try{ready(env);if(env.APPROVED_REFUND_POLICY!=='account_hold')fail(503,'refund_policy_not_approved');}catch{operational=false;}return json(Object.entries(PRODUCTS).filter(([id])=>id!==EXACT_MATCH||Object.hasOwn(catalog,id)).map(([id,name])=>({
       id,name,
       purchaseStatus:operational&&env.PAYMENTS_ENABLED==='true'&&catalogOfferAvailable(id,catalog[id],env)
         ?'requires_provider_validation':'unavailable',
@@ -211,7 +237,7 @@ export default {async fetch(request,env){try{
     const [product]=products;
     const plan=plans(env)[product];
     if(env.PAYMENTS_ENABLED!=='true'||env.APPROVED_REFUND_POLICY!=='account_hold'||
-       !introEnabled(env)||!plan?.intro?.tax||!Object.hasOwn(stripeConfiguration(env).products,product)){
+       !catalogOfferAvailable(product,plan,env)||!plan?.intro?.tax||!Object.hasOwn(stripeConfiguration(env).products,product)){
       fail(503,'checkout_unavailable');
     }
     return json({product,...introOffer(plan,env),providerAvailabilityVerified:false});
@@ -269,6 +295,7 @@ export class BillingAccount {
     const catalog=plans(this.env);
     const selectedPlan=path==='/checkout'&&Object.hasOwn(catalog,input.product)?catalog[input.product]:null;
     if(path==='/checkout'&&!selectedPlan)fail(409,'product_not_available');
+    if(path==='/checkout'&&input.product===EXACT_MATCH&&this.env.EXACT_MATCH_SANDBOX_CHECKOUT_ENABLED!=='true')fail(503,'exact_match_sandbox_checkout_paused');
     if(path==='/checkout'&&this.env.APPROVED_REFUND_POLICY!=='account_hold')fail(503,'refund_policy_not_approved');
     if(path==='/checkout'&&await this.state.storage.get('suspended'))fail(409,'billing_account_suspended');
     // A promised $1 first month must never silently turn into regular-price checkout.
@@ -308,7 +335,7 @@ export class BillingAccount {
          coupon.livemode!==(this.env.STRIPE_LIVE==='true') || coupon.duration!=='once' ||
          coupon.currency!=='usd' || coupon.amount_off!==p.unitAmount-100 ||
          coupon.percent_off!=null ||
-         !Array.isArray(allowedProducts)||!allowedProducts.includes(price.product.id))
+         !Array.isArray(allowedProducts)||allowedProducts.length!==1||allowedProducts[0]!==price.product.id)
          fail(503,'introductory_discount_mismatch');
     }
     const returnAccountUrl=input.returnAccountUrl||`${this.env.APP_ORIGIN}/account`;
@@ -401,6 +428,7 @@ export class BillingAccount {
     const items=s.items?.data || [];const item=items.length===1?items[0]:null;
     const until=item?.current_period_end || s.current_period_end || 0;
     let introVerified=true;
+    let entitlementUntil=until;
     if(p?.intro){
       introVerified=false;
       if(s.status==='active'&&item?.price?.id===p.priceId&&item.quantity===1&&until>Date.now()/1000 &&
@@ -410,6 +438,18 @@ export class BillingAccount {
       if(existing?.customer===customerId && existing.priceId===p.priceId &&
          existing.couponId===p.intro.couponId && existing.amountPaid===100 &&
          (!p.intro.tax||existing.taxCode===p.intro.tax.productCode)){
+        if(product===EXACT_MATCH){
+          let paidUntil=Number.isSafeInteger(existing.paidUntil)?existing.paidUntil:0;
+          const invoiceId=typeof s.latest_invoice==='string'?s.latest_invoice:s.latest_invoice?.id;
+          if(paidUntil>0 && Number.isSafeInteger(until) && until>paidUntil && /^in_[A-Za-z0-9_]+$/.test(invoiceId||'')){
+            const invoice=await stripe(this.env,`invoices/${encodeURIComponent(invoiceId)}`);
+            if(exactMatchRenewal(invoice,invoiceId,customerId,subscription,p,until)){
+              paidUntil=until;
+              await this.state.storage.put(receiptKey,{...existing,paidUntil,renewalInvoiceId:invoiceId});
+            }
+          }
+          entitlementUntil=Math.min(until,paidUntil);
+        }
         introVerified=true;
       }else{
         // First successful invoice is the only acceptable proof of the initial $1.
@@ -428,10 +468,12 @@ export class BillingAccount {
              invoice.total===100&&invoice.amount_paid===100&&invoice.amount_remaining===0&&
              (!p.intro.tax||(invoice.automatic_tax?.enabled===true&&invoice.automatic_tax.status==='complete'))&&
              invoice.lines?.has_more===false&&lines.length===1&&invLine.quantity===1&&linePrice===p.priceId&&
+             (product!==EXACT_MATCH||(Number.isSafeInteger(until)&&invLine.period?.end===until))&&
              s.metadata?.jusspay_intro==='usd_100_first_month_v1'){
             await this.state.storage.transaction(async txn=>{
               await txn.put(receiptKey,{customer:customerId,priceId:p.priceId,
                 couponId:p.intro.couponId,amountPaid:100,invoiceId,
+                ...(product===EXACT_MATCH?{paidUntil:until}:{}),
                 ...(p.intro.tax?{taxCode:p.intro.tax.productCode}:{})});
               await txn.put(`introRedeemed:${product}`,{subscription,invoiceId});
             });
@@ -443,7 +485,7 @@ export class BillingAccount {
     }
     return {status:s.status,row:{product:product||null,priceId:item?.price?.id||null,
       active:Boolean(p && introVerified && s.status==='active' && item?.price?.id===p.priceId &&
-        item.quantity===1 && until>Date.now()/1000),entitlements:p?.entitlements||[],until}};
+        item.quantity===1 && entitlementUntil>Date.now()/1000),entitlements:p?.entitlements||[],until:entitlementUntil}};
   }
   orderStore(){
     const storage=this.state.storage;
