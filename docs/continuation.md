@@ -47,3 +47,17 @@ Record UTC date, scope, evidence references, exact revision, observed result, ex
   `EXACT_MATCH_SANDBOX_CHECKOUT_ENABLED` without disabling receipt processing.
   Preserve the paid-through records and holds. No live migration or traffic
   changes are part of this candidate.
+
+### Read-only provider evidence check
+
+Run `node scripts/verify-exact-match-sandbox-invoices.mjs` only against
+the Juss & Co. Stripe test account, using a restricted test read key injected as
+`EXACT_MATCH_STRIPE_TEST_READ_KEY` and the approved `STRIPE_API_VERSION`.
+The exact observed IDs belong in `EXACT_MATCH_TEST_PRODUCT`,
+`EXACT_MATCH_TEST_PRICE`, `EXACT_MATCH_TEST_SUBSCRIPTION`,
+`EXACT_MATCH_TEST_FIRST_INVOICE`, and `EXACT_MATCH_TEST_RENEWAL_INVOICE`.
+Never put key material, customer identity, or provider payloads into source,
+logs, or the receipt. The script will not advance clocks, make a payment,
+or claim the app checkout or entitlement path ran. Running against prepared
+fixtures proves only the auditor behavior. Use separate receipts for the actual
+checkout, webhook, independent release identity, and signed-in entitlement.
