@@ -104,3 +104,31 @@ test('subscription configuration readiness fails when required serving infrastru
     assert.equal(report.liveChargingVerified,false);
   }
 });
+
+const monthlyPlan={approved:true,priceId:'price_fixture',unitAmount:1900,currency:'usd',interval:'month',termsUrl:'https://merchant.example/terms',entitlements:['chief']};
+const sandboxIntro={approved:true,firstInvoiceAmountMinor:100,renewalConsentRequired:true,couponId:'coupon_fixture',tax:{behavior:'inclusive',productCode:'txcd_10000000'}};
+
+test('a sandbox-only intro offer cannot make production subscription configuration ready',()=>{
+  const v=complete();
+  v.core=v.core.map(b=>b.name==='APPROVED_PLANS'?text(b.name,JSON.stringify({chief:{...monthlyPlan,intro:sandboxIntro}})):b);
+  v.core.push(text('INTRODUCTORY_OFFERS_ENABLED'));
+  const r=auditJussPayProduction(v);
+  assert.equal(r.subscriptionConfigurationReady,false);
+  assert.ok(r.blockers.includes('subscription_catalog_empty'));
+});
+
+test('PromptOS without an approved live-eligible offer cannot make production subscription configuration ready',()=>{
+  const v=complete();
+  v.core=v.core.map(b=>b.name==='APPROVED_PLANS'?text(b.name,JSON.stringify({promptos:monthlyPlan})):b);
+  const r=auditJussPayProduction(v);
+  assert.equal(r.subscriptionConfigurationReady,false);
+  assert.ok(r.blockers.includes('subscription_catalog_empty'));
+});
+
+test('a separate eligible product is not blocked by a configured sandbox-only offer',()=>{
+  const v=complete();
+  v.core=v.core.map(b=>b.name==='APPROVED_PLANS'?text(b.name,JSON.stringify({promptos:{...monthlyPlan,intro:sandboxIntro},chief:monthlyPlan})):b);
+  const r=auditJussPayProduction(v);
+  assert.equal(r.subscriptionConfigurationReady,true);
+  assert.equal(r.liveChargingVerified,false);
+});
