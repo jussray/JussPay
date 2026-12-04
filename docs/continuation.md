@@ -19,6 +19,12 @@ Reconcile current main, PR checks and serving release. Investigate new project-s
 
 Record UTC date, scope, evidence references, exact revision, observed result, explicit unknowns, and next action. Deduplicate by repository/commit, run ID, or deployment ID. Record only non-sensitive repository evidence; keep email and Drive contents private. A checkpoint is not an authorization grant, credential store or substitute for tests.
 
+## Portfolio app subscription rollout
+
+- Candidate based on `5d4c0dd5f0e7cf3b94e604bb9799d210dbed93bf`. The shared authenticated offer path and synthetic quote, checkout, first invoice and entitlement checks cover Chief, Think Tank, SOL and FCR. PromptOS keeps its existing separate Sites authentication path.
+- Live Stripe merchant readback on 2026-12-04 UTC: charging and payouts disabled, account details marked unsubmitted, provider reason `requirements.pending_verification`. Production enrollment remains unverified. No provider settings were changed.
+- Next action: bind each app's verified account to its own approved plan and enforce its product entitlement on paid routes. Run a deployed Stripe test-mode quote-to-webhook and app-access check before enabling the equivalent live plan. Keep storefronts and exempt unfinished games outside the rollout.
+
 ## 2026-12-01: central merchant routing candidate
 
 - Verified source baseline: `07185ff2bdc6512042568bcb0690625fb298f873`. Three local negative cases reproduced cross-merchant sandbox configuration before this fix; the full suite passed after the guard. Retest with `npm run check && npm test`.
@@ -73,3 +79,8 @@ checkout, webhook, independent release identity, and signed-in entitlement.
 - Based on merged JussPay main `2cc28d0f666d50c19e00a73a8de58add2d9cc7ec`; reconciles the existing sandbox evidence branch at `a47304f44fd28669db8a3e611727faf6fa269386` without maintaining two independent first-month switches.
 - Retains the reviewed `INTRODUCTORY_OFFERS_ENABLED` contract for new subscriptions, the independent default-off Exact Match sandbox and checkout gates, current pause handling, and the read-only exact $1 first-invoice and $19 renewal verifier. An offer with the wrong key, missing tax configuration, a shared coupon, or paused Exact Match enrollment cannot send a customer to checkout.
 - Verification: `npm run check`; `npm test` passed 370 tests (0 skipped). Four new assertions failed on the unreconciled staging candidate before the corrections. No live Stripe event, charge, deployment, merchant configuration, or production flag was changed. Next: exact candidate hosted CI, review, and independently authorized sandbox provider invoice proof. Rollback: keep checkout paused and revert the review branch through normal Git history if required.
+
+## 2026-12-04: account-offer / Exact Match candidate reconciliation
+
+- Preserve both parents: the account-offer review branch and the newer main Exact Match sandbox invoice guards. Exact Match stays test-key-only, independently mapped, and paused unless the sandbox checkout switch is enabled. The quote route must respect the same eligibility check. Preserve single-product coupons and atomic initial redemption receipts with paid-through evidence.
+- This is a source-only reconciliation for review; fresh exact-head hosted CI is required. Local repository execution was unavailable in this session. No provider credentials, payment switches, production deployment, or live payment changes are authorized.

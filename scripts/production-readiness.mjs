@@ -1,7 +1,7 @@
 import { catalogOfferAvailable, plans, PRODUCT_IDS } from '../src/worker.mjs';
 import { readStableServing } from './cloudflare-serving-bindings.mjs';
 // Read-only production control-plane checks. Never enable live payments from this report.
-const REQUIRED_API_PATHS=['health*','webhook*','portal*','entitlements*','jbh/*','subscriptions/*','truthweaver/*','orders/*','version*','catalog*','checkout*'];
+const REQUIRED_API_PATHS=['health*','webhook*','portal*','entitlements*','jbh/*','subscriptions/*','truthweaver/*','orders/*','version*','catalog*','checkout*','offer*'];
 const has=(list,name,type,value)=>Array.isArray(list)&&list.filter(b=>b?.name===name).length===1&&list.some(b=>b.name===name&&b.type===type&&(value===undefined||(type==='plain_text'?b.text===value:b.service===value)));
 const flag=(list,name,value='true')=>has(list,name,'plain_text',value);
 const cred=(list,name)=>has(list,name,'secret_text');
@@ -16,7 +16,8 @@ const recurringApproved=list=>{
     // Match runtime catalog validation and require a published product mapping.
     // Neither syntactically valid IDs nor this report establish Stripe readiness.
     return entries.every(([id])=>Object.hasOwn(PRODUCT_IDS,id))&&
-      entries.some(([id,plan])=>catalogOfferAvailable(id,plan,{STRIPE_LIVE:'true'}));
+      entries.some(([id,plan])=>catalogOfferAvailable(id,plan,{STRIPE_LIVE:'true',
+        LIVE_INTRODUCTORY_OFFERS_ENABLED:flag(list,'LIVE_INTRODUCTORY_OFFERS_ENABLED')?'true':'false'}));
   }catch{return false;}
 };
 export function auditJussPayProduction(input={}){
@@ -81,7 +82,7 @@ export function auditJussPayProduction(input={}){
     'public_worker_deployed','payment_worker_deployed','auth_worker_deployed',
     'public_route_misconfigured','release_sha_missing',
     'core_auth_service_missing','core_billing_store_missing','auth_provider_binding_missing','site_auth_service_missing',
-    ...['health','webhook','portal','entitlements','version','catalog','checkout'].map(path=>'api_route_'+path+'_misconfigured')
+    ...['health','webhook','portal','entitlements','version','catalog','checkout','offer'].map(path=>'api_route_'+path+'_misconfigured')
   ]);
   const subscriptionConfigurationReady=!Object.entries(checks).some(([id,ok])=>!ok&&(id.startsWith('subscription_')||subscriptionDependencies.has(id)));
   const beautyConfigurationReady=!Object.entries(checks).some(([id,ok])=>!ok&&(/^(beauty_|private_receiver_|storefront_)/.test(id)));
