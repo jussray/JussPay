@@ -93,9 +93,17 @@ for(const [app,renewal] of Object.entries({chief:2900,thinktank:2100,sol:1600,fc
       renewalAmountMinor:renewal,currency:'usd',interval:'month',termsUrl:plan.termsUrl,providerAvailabilityVerified:false});
     assert.deepEqual(s.calls,[]);
     assert.equal((await s.checkout()).status,200);
-    assert.deepEqual(await s.billing.readEntitlements(),[]);
-    await s.ev();
-    const rights=await s.billing.readEntitlements();
+    const readRights=async()=>{
+      const response=await worker.fetch(new Request('https://billing.example/entitlements',{
+        headers:{authorization:'Bearer person-a'}
+      }),s.env);
+      assert.equal(response.status,200);
+      return (await response.json()).entitlements;
+    };
+    assert.deepEqual(await readRights(),[]);
+    const invoice={id:'in_first',customer:'cus_persona',subscription:'sub_intro'};
+    assert.equal((await signedEvent(s.env,'evt_paid','invoice.paid',invoice)).status,200);
+    const rights=await readRights();
     assert.deepEqual(rights.map(row=>({product:row.product,entitlements:row.entitlements})),[{product:app,entitlements}]);
     assert.equal((await s.checkout()).status,409);
   });
@@ -227,31 +235,32 @@ test('paid first invoice grants entitlement, persists redemption and blocks anot
   assert(!s.calls.some(x=>x.path==='/v1/checkout/sessions'));
 });
 
-test('signed Stripe invoice webhook verifies the $1 and refund revokes access without checkout redirect',async()=>{
-  const s=scenario();
-  async function signedEvent(id,type,object){
-    const event={id,livemode:false,type,data:{object}};
+async function signedEvent(env,id,type,object){
+    const event={id,livemode:env.STRIPE_LIVE==='true',type,data:{object}};
     const raw=JSON.stringify(event),t=Math.floor(Date.now()/1000);
-    const key=await crypto.subtle.importKey('raw',new TextEncoder().encode(s.env.STRIPE_WEBHOOK_SECRET),
+    const key=await crypto.subtle.importKey('raw',new TextEncoder().encode(env.STRIPE_WEBHOOK_SECRET),
       {name:'HMAC',hash:'SHA-256'},false,['sign']);
     const digest=await crypto.subtle.sign('HMAC',key,new TextEncoder().encode(`${t}.${raw}`));
     const signature=`t=${t},v1=${Buffer.from(digest).toString('hex')}`;
     return worker.fetch(new Request('https://billing.example/webhook',{method:'POST',
-      headers:{'stripe-signature':signature,'content-type':'application/json'},body:raw}),s.env);
-  }
+      headers:{'stripe-signature':signature,'content-type':'application/json'},body:raw}),env);
+}
+
+test('signed Stripe invoice webhook verifies the $1 and refund revokes access without checkout redirect',async()=>{
+  const s=scenario();
   const invoice={id:'in_first',customer:'cus_persona',subscription:'sub_intro'};
   const bad=await worker.fetch(new Request('https://billing.example/webhook',{method:'POST',
     headers:{'stripe-signature':'invalid'},body:JSON.stringify({id:'evt_invalid',livemode:false,
       type:'invoice.paid',data:{object:invoice}})}),s.env);
   assert.equal(bad.status,400);
   assert.equal((await s.billing.readEntitlements()).length,0);
-  const paid=await signedEvent('evt_signed_intro','invoice.paid',invoice);
+  const paid=await signedEvent(s.env,'evt_signed_intro','invoice.paid',invoice);
   assert.equal(paid.status,200);
   assert.equal((await s.billing.readEntitlements()).length,1);
-  const replay=await signedEvent('evt_signed_intro','invoice.paid',invoice);
+  const replay=await signedEvent(s.env,'evt_signed_intro','invoice.paid',invoice);
   assert.equal(replay.status,200);
   assert.equal((await s.billing.readEntitlements()).length,1);
-  const refunded=await signedEvent('evt_refund_intro','charge.refunded',{
+  const refunded=await signedEvent(s.env,'evt_refund_intro','charge.refunded',{
     id:'ch_refunded',customer:'cus_persona'
   });
   assert.equal(refunded.status,200);
