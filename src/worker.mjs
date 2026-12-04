@@ -70,8 +70,17 @@ function ready(env,webhook=false){stripeConfiguration(env);if(!env.STRIPE_SECRET
 function validAutomaticTax(session){
   return session.automatic_tax?.enabled===true && session.billing_address_collection==='required' && session.automatic_tax.status!=='failed';
 }
-function validIntroCheckout(session,plan){
-  return session.mode==='subscription' && session.livemode===false &&
+function introEnabled(env){
+  return env.STRIPE_LIVE==='true'?env.LIVE_INTRODUCTORY_OFFERS_ENABLED==='true':env.STRIPE_LIVE==='false'&&env.INTRODUCTORY_OFFERS_ENABLED==='true';
+}
+function requiresIntro(product,env){
+  return env.STRIPE_LIVE==='true'||(product==='promptos'&&env.INTRODUCTORY_OFFERS_ENABLED==='true');
+}
+function introOffer(plan,env){
+  return {billingMode:env.STRIPE_LIVE==='true'?'live':'test',firstInvoiceAmountMinor:100,renewalAmountMinor:plan.unitAmount,currency:'usd',interval:'month',termsUrl:plan.termsUrl};
+}
+function validIntroCheckout(session,env){
+  return session.mode==='subscription' && session.livemode===(env.STRIPE_LIVE==='true') &&
     session.amount_total===100 && typeof session.url==='string' &&
     session.url.startsWith('https://checkout.stripe.com/') &&
     validAutomaticTax(session);
@@ -92,7 +101,7 @@ async function identity(request,env){
   const r=await env.AUTH.fetch(new Request('https://auth.internal/verify',{method:'POST',headers:{authorization:token,'content-type':'application/json'},body:JSON.stringify({audience:'jusspay'})}));
   if(!r.ok) fail(401,'authentication_required');
   const u=await r.json();
-  if(typeof u.subject!=='string'||!u.subject.length||u.subject.length>200||u.audience!=='jusspay'||!Number.isFinite(u.expiresAt)||u.expiresAt<=Date.now()/1000) fail(401,'invalid_identity');
+  if(typeof u.subject!=='string'||!u.subject.length||u.subject.length>200||u.subject.startsWith('sites:promptos:')||u.audience!=='jusspay'||!Number.isFinite(u.expiresAt)||u.expiresAt<=Date.now()/1000) fail(401,'invalid_identity');
   return u.subject;
 }
 export async function boundedText(request,limit){
@@ -104,8 +113,41 @@ export async function boundedText(request,limit){
   return new TextDecoder('utf-8',{fatal:true}).decode(bytes);
 }
 async function routeUser(env,subject,path,body){return env.BILLING.get(env.BILLING.idFromName(`${env.STRIPE_LIVE==='true'?'live':'test'}:${subject}`)).fetch(new Request(`https://billing.internal${path}`,{method:'POST',body:JSON.stringify({...body,subject})}));}
+async function promptosSiteBilling(request,env,operation){
+  const key=env.PROMPTOS_SITE_BILLING_KEY;
+  const supplied=request.headers.get('authorization')?.match(/^Bearer ([^\s]{32,256})$/)?.[1];
+  if(!key||key.length<32||key.length>256||!supplied)fail(401,'authentication_required');
+  const [expected,actual]=await Promise.all([digest(key),digest(supplied)]);
+  let difference=0;for(let i=0;i<expected.length;i++)difference|=expected.charCodeAt(i)^actual.charCodeAt(i);
+  if(difference)fail(401,'authentication_required');
+  if(request.method!=='POST')fail(405,'method_not_allowed');
+  if(env.PROMPTOS_SITE_BILLING_ENABLED!=='true'||env.STRIPE_LIVE!=='true'||
+     env.PROMPTOS_SITE_BILLING_ORIGIN!=='https://promptos.foundercontrolroom.org')fail(503,'site_billing_unavailable');
+  ready(env);
+  const raw=await boundedText(request,4096);let input;
+  try{input=JSON.parse(raw);}catch{fail(400,'invalid_json');}
+  if(input?.product!=='promptos'||typeof input.subject!=='string'||! /^[A-Za-z0-9_:@.-]{1,180}$/.test(input.subject))fail(400,'invalid_site_account');
+  const subject=`sites:promptos:${input.subject}`;
+  if(operation==='membership'){
+    const response=await routeUser(env,subject,'/entitlements',{});
+    if(!response.ok)fail(503,'membership_unavailable');
+    const {entitlements}=await response.json();
+    const current=entitlements.find(row=>row.product==='promptos'&&row.entitlements.includes('promptos.personal_prompts'));
+    return json({subject:input.subject,product:'promptos',mode:'live',status:current?'active':'inactive',
+      ...(current?{paidThrough:new Date(current.until*1000).toISOString()}:{})});
+  }
+  if(env.PAYMENTS_ENABLED!=='true'||!introEnabled(env)||env.APPROVED_REFUND_POLICY!=='account_hold')fail(503,'checkout_unavailable');
+  const plan=plans(env).promptos;
+  if(!plan?.intro?.tax||!plan.entitlements.includes('promptos.personal_prompts'))fail(503,'checkout_unavailable');
+  if(operation==='offer')return json({subject:input.subject,product:'promptos',...introOffer(plan,env)});
+  const response=await routeUser(env,subject,'/checkout',{product:'promptos',introConsent:input.introConsent,returnOrigin:env.PROMPTOS_SITE_BILLING_ORIGIN});
+  if(!response.ok)return response;
+  return json({...await response.json(),subject:input.subject,product:'promptos'});
+}
 export default {async fetch(request,env){try{
   const url=new URL(request.url);
+  const siteBilling=url.pathname.match(/^\/v1\/promptos\/(membership|offer|checkout)$/);
+  if(siteBilling)return await promptosSiteBilling(request,env,siteBilling[1]);
   // Site bridge is deliberately sandbox-only, including when bound to the wrong worker.
   if(url.pathname.startsWith('/site-sandbox/')){
     if(env.STRIPE_LIVE!=='false'||! /^(?:sk|rk)_test_/.test(env.STRIPE_SECRET_KEY||''))return json({error:'sandbox_only'},503);
@@ -130,8 +172,8 @@ export default {async fetch(request,env){try{
     const catalog=plans(env);let operational=true;try{ready(env);if(env.APPROVED_REFUND_POLICY!=='account_hold')fail(503,'refund_policy_not_approved');}catch{operational=false;}return json(Object.entries(PRODUCTS).map(([id,name])=>({
       id,name,
       purchaseStatus:operational&&env.PAYMENTS_ENABLED==='true'&&catalog[id]&&
-        (id!=='promptos'||catalog[id].intro)&&
-        (!catalog[id].intro||(env.INTRODUCTORY_OFFERS_ENABLED==='true'&&env.STRIPE_LIVE==='false'))
+        (!requiresIntro(id,env)||catalog[id].intro)&&
+        (!catalog[id].intro||(catalog[id].intro.tax&&introEnabled(env)))
         ?'requires_provider_validation':'unavailable',
       providerAvailabilityVerified:false,offerConfigured:Boolean(catalog[id]),
       ...(catalog[id]?{unitAmount:catalog[id].unitAmount,currency:catalog[id].currency,
@@ -206,12 +248,11 @@ export class BillingAccount {
     if(path==='/checkout'&&this.env.APPROVED_REFUND_POLICY!=='account_hold')fail(503,'refund_policy_not_approved');
     if(path==='/checkout'&&await this.state.storage.get('suspended'))fail(409,'billing_account_suspended');
     // A promised $1 first month must never silently turn into regular-price checkout.
-    if(path==='/checkout'&&!selectedPlan.intro&&(input.introConsent!==undefined||
-      (input.product==='promptos'&&(this.env.INTRODUCTORY_OFFERS_ENABLED==='true'||this.env.STRIPE_LIVE==='true'))))fail(503,'introductory_offer_required');
+    if(path==='/checkout'&&!selectedPlan.intro&&(input.introConsent!==undefined||requiresIntro(input.product,this.env)))fail(503,'introductory_offer_required');
     if(path==='/checkout'&&selectedPlan.intro){
       const p=selectedPlan,c=input.introConsent;
       if(!p.intro.tax)fail(503,'introductory_tax_configuration_required');
-      if(this.env.INTRODUCTORY_OFFERS_ENABLED!=='true'||this.env.STRIPE_LIVE!=='false')fail(503,'introductory_offer_disabled');
+      if(!introEnabled(this.env))fail(503,'introductory_offer_disabled');
       if(!c || c.acceptsTerms!==true || c.acceptsAutomaticRenewal!==true ||
          c.firstInvoiceAmountMinor!==100 || c.renewalAmountMinor!==p.unitAmount ||
          c.interval!=='month' || c.termsUrl!==p.termsUrl)fail(409,'renewal_consent_required');
@@ -240,13 +281,14 @@ export class BillingAccount {
       coupon=await stripe(this.env,`coupons/${encodeURIComponent(p.intro.couponId)}?expand%5B%5D=applies_to`);
       const allowedProducts=coupon.applies_to?.products;
       if(coupon.id!==p.intro.couponId || coupon.valid!==true ||
-         coupon.livemode!==false || coupon.duration!=='once' ||
+         coupon.livemode!==(this.env.STRIPE_LIVE==='true') || coupon.duration!=='once' ||
          coupon.currency!=='usd' || coupon.amount_off!==p.unitAmount-100 ||
          coupon.percent_off!=null ||
          !Array.isArray(allowedProducts)||!allowedProducts.includes(price.product.id))
          fail(503,'introductory_discount_mismatch');
     }
-    const fingerprint=await digest(JSON.stringify([p.priceId,p.unitAmount,p.currency,p.interval,p.entitlements,p.termsUrl,this.env.APP_ORIGIN,'automatic_tax_v1',...(p.intro?[p.intro]:[])]));
+    const returnOrigin=input.returnOrigin||this.env.APP_ORIGIN;
+    const fingerprint=await digest(JSON.stringify([p.priceId,p.unitAmount,p.currency,p.interval,p.entitlements,p.termsUrl,returnOrigin,'automatic_tax_v1',...(p.intro?[p.intro]:[])]));
     let attempt=await this.state.storage.get(`checkout:${input.product}`);
     // Upgrade any pre-release string receipt to an explicit attempt record.
     if(typeof attempt==='string')attempt={id:attempt};
@@ -256,11 +298,10 @@ export class BillingAccount {
       if(session.customer!==customer)fail(403,'checkout_identity_mismatch');
       if(session.status==='open'){
         if(attempt.fingerprint===fingerprint){
-          if(p.intro&&!validIntroCheckout(session,p))
+          if(p.intro&&!validIntroCheckout(session,this.env))
             fail(503,'introductory_checkout_total_mismatch');
           if(!validAutomaticTax(session))fail(503,'checkout_tax_configuration_mismatch');
-          return json({url:session.url,...(p.intro?{billingMode:'test',firstInvoiceAmountMinor:100,
-            renewalAmountMinor:p.unitAmount,currency:'usd',interval:'month',termsUrl:p.termsUrl}:{})});
+          return json({url:session.url,...(p.intro?introOffer(p,this.env):{})});
         }
         await stripe(this.env,`checkout/sessions/${encodeURIComponent(attempt.id)}/expire`,'POST',{},`expire-${attempt.key||attempt.id}`);
       }
@@ -278,8 +319,8 @@ export class BillingAccount {
     if(!attempt){attempt={key:crypto.randomUUID(),fingerprint,createdAt:Date.now()};await this.state.storage.put(`checkout:${input.product}`,attempt);}
     const sessionForm={mode:'subscription',customer,
       'line_items[0][price]':p.priceId,'line_items[0][quantity]':'1',
-      success_url:`${this.env.APP_ORIGIN}/account?checkout=processing`,
-      cancel_url:`${this.env.APP_ORIGIN}/account?checkout=cancelled`,
+      success_url:`${returnOrigin}/account?checkout=processing`,
+      cancel_url:`${returnOrigin}/account?checkout=cancelled`,
       client_reference_id:input.subject,'metadata[jusspay_product]':input.product,
       'subscription_data[metadata][jusspay_subject]':input.subject,
       'subscription_data[metadata][jusspay_product]':input.product};
@@ -293,7 +334,7 @@ export class BillingAccount {
     sessionForm['customer_update[address]']='auto';
     const s=await stripe(this.env,'checkout/sessions','POST',sessionForm,
       `checkout-${await digest(`${input.subject}:${input.product}:${attempt.key}`)}`);
-    if(p.intro && !validIntroCheckout(s,p))
+    if(p.intro && !validIntroCheckout(s,this.env))
        fail(503,'introductory_checkout_total_mismatch');
     if(!validAutomaticTax(s))fail(503,'checkout_tax_configuration_mismatch');
     if(p.intro){
@@ -307,8 +348,7 @@ export class BillingAccount {
         });
       });
     }else await this.state.storage.put(`checkout:${input.product}`,{...attempt,id:s.id});
-    return json({url:s.url,...(p.intro?{billingMode:'test',firstInvoiceAmountMinor:100,renewalAmountMinor:p.unitAmount,
-      currency:'usd',interval:'month',termsUrl:p.termsUrl}: {})});
+    return json({url:s.url,...(p.intro?introOffer(p,this.env):{})});
   }catch(e){return json({error:e.status?e.message:'internal_error'},e.status||500);}}
   async readEntitlements(){
     if(await this.state.storage.get('suspended'))return [];
@@ -357,16 +397,18 @@ export class BillingAccount {
           const invLine=lines.length===1?lines[0]:null;
           const linePrice=invLine?.price?.id||invLine?.pricing?.price_details?.price;
           if(invoice.id===invoiceId&&invoice.customer===customerId&&invSub===subscription&&
-             invoice.livemode===false&&invoice.status==='paid'&&
+             invoice.livemode===(this.env.STRIPE_LIVE==='true')&&invoice.status==='paid'&&
              invoice.billing_reason==='subscription_create'&&invoice.currency==='usd'&&
              invoice.total===100&&invoice.amount_paid===100&&invoice.amount_remaining===0&&
              (!p.intro.tax||(invoice.automatic_tax?.enabled===true&&invoice.automatic_tax.status==='complete'))&&
              invoice.lines?.has_more===false&&lines.length===1&&invLine.quantity===1&&linePrice===p.priceId&&
              s.metadata?.jusspay_intro==='usd_100_first_month_v1'){
-            await this.state.storage.put(receiptKey,{customer:customerId,priceId:p.priceId,
-              couponId:p.intro.couponId,amountPaid:100,invoiceId,
-              ...(p.intro.tax?{taxCode:p.intro.tax.productCode}:{})});
-            await this.state.storage.put(`introRedeemed:${product}`,{subscription,invoiceId});
+            await this.state.storage.transaction(async txn=>{
+              await txn.put(receiptKey,{customer:customerId,priceId:p.priceId,
+                couponId:p.intro.couponId,amountPaid:100,invoiceId,
+                ...(p.intro.tax?{taxCode:p.intro.tax.productCode}:{})});
+              await txn.put(`introRedeemed:${product}`,{subscription,invoiceId});
+            });
             introVerified=true;
           }
         }

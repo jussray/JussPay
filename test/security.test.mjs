@@ -79,9 +79,11 @@ test('unknown provider result never changes idempotency identity after catalog d
 test('archived Stripe product blocks even reuse of an existing open checkout',async()=>{const f=endpointFixture();f.archiveProduct();f.setSession('open');await f.state.storage.put('customer','cus_one');await f.state.storage.put('checkout:promptos',{id:'cs_old',key:'old'});const r=await f.checkout();assert.equal(r.status,503);assert.equal((await r.json()).error,'price_configuration_mismatch');assert.ok(!f.calls.some(x=>x.path==='/v1/checkout/sessions/cs_old'));});
 
 test('live purchase preflight requires active live Stripe Tax before customer creation; portal remains independent',async()=>{
+  const intro={approved:true,firstInvoiceAmountMinor:100,couponId:'coupon_first',renewalConsentRequired:true,tax:{behavior:'inclusive',productCode:'txcd_10105001'}};
+  const introConsent={acceptsTerms:true,acceptsAutomaticRenewal:true,firstInvoiceAmountMinor:100,renewalAmountMinor:plan.unitAmount,interval:'month',termsUrl:plan.termsUrl};
   for(const [status,livemode,expected] of [['pending',true,503],['active',false,503],['active',true,502]]){
     const calls=[];
-    const env={STRIPE_LIVE:'true',APPROVED_PLANS:JSON.stringify({chief:plan}),APPROVED_REFUND_POLICY:'account_hold',STRIPE_FETCH:async(url,init)=>{
+    const env={STRIPE_LIVE:'true',LIVE_INTRODUCTORY_OFFERS_ENABLED:'true',APPROVED_PLANS:JSON.stringify({chief:{...plan,intro}}),APPROVED_REFUND_POLICY:'account_hold',STRIPE_FETCH:async(url,init)=>{
       const path=new URL(url).pathname;calls.push({path,method:init.method});
       if(path==='/v1/account')return Response.json({id:stripeConfiguration({STRIPE_LIVE:'true'}).accountId,charges_enabled:true,details_submitted:true});
       if(path==='/v1/tax/settings')return Response.json({status,livemode});
@@ -89,7 +91,7 @@ test('live purchase preflight requires active live Stripe Tax before customer cr
       throw Error('unexpected '+path);
     }};
     const billing=new BillingAccount({storage:storage()},env);
-    const r=await billing.fetch(new Request('https://billing.internal/checkout',{method:'POST',body:JSON.stringify({subject:'unit-user',product:'chief'})}));
+    const r=await billing.fetch(new Request('https://billing.internal/checkout',{method:'POST',body:JSON.stringify({subject:'unit-user',product:'chief',introConsent})}));
     assert.equal(r.status,expected);
     assert.equal((await r.json()).error,expected===503?'stripe_tax_not_ready':'stripe_unavailable');
     assert.deepEqual(calls.map(x=>x.path),expected===503?['/v1/account','/v1/tax/settings']:['/v1/account','/v1/tax/settings','/v1/customers']);
