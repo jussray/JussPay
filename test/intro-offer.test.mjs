@@ -158,6 +158,32 @@ test('Sites billing uses a scoped subject and serves only an authenticated live 
  assert.equal((await request('membership',key,{subject:'other'})).status,503);
 });
 
+test('Chief Sites uses its own credential, billable entitlement and return path',async()=>{
+ const subject='fixture-chief';
+ const s=scenario({app:'chief',live:true,entitlements:['chief.subscription']});
+ const chiefKey='c'.repeat(48), promptosKey='p'.repeat(48);
+ Object.assign(s.env,{CHIEF_SITE_BILLING_KEY:chiefKey,CHIEF_SITE_BILLING_ENABLED:'true',
+   CHIEF_SITE_BILLING_ORIGIN:'https://chief.jussco.chatgpt.site',CHIEF_SITE_BILLING_ENTITLEMENT:'chief.subscription',
+   PROMPTOS_SITE_BILLING_KEY:promptosKey,PROMPTOS_SITE_BILLING_ENABLED:'true',PROMPTOS_SITE_BILLING_ORIGIN:'https://promptos.foundercontrolroom.org'});
+ const call=(op,key=chiefKey,extra={},product='chief')=>worker.fetch(new Request('https://billing.example/v1/'+product+'/'+op,{
+   method:'POST',headers:{authorization:'Bearer '+key},body:JSON.stringify({product,subject,...extra})
+ }),s.env);
+ assert.equal((await call('offer',promptosKey)).status,401);
+ assert.equal((await call('offer',chiefKey,{},'promptos')).status,401);
+ assert.equal((await call('offer',chiefKey,{product:'promptos'})).status,400);
+ assert.equal((await call('membership')).status,200);
+ assert.equal((await (await call('offer')).json()).firstInvoiceAmountMinor,100);
+ assert.equal((await call('checkout',chiefKey,{introConsent:consent,returnAccountUrl:'https://bad.example'})).status,200);
+ const session=s.calls.find(x=>x.path==='/v1/checkout/sessions');
+ assert.equal(session.params.get('client_reference_id'),'sites:chief:'+subject);
+ assert.equal(session.params.get('success_url'),'https://chief.jussco.chatgpt.site/app/billing?checkout=processing');
+ s.env.PROMPTOS_SITE_BILLING_KEY=chiefKey;
+ assert.equal((await call('offer')).status,503);
+ delete s.env.PROMPTOS_SITE_BILLING_KEY;
+ s.env.CHIEF_SITE_BILLING_ENTITLEMENT='promptos.personal_prompts';
+ assert.equal((await call('offer')).status,503);
+});
+
 test('no live or unapproved introductory activation; no checkout without renewal consent',async()=>{
   for(const change of [
     s=>{s.env.INTRODUCTORY_OFFERS_ENABLED='false'},

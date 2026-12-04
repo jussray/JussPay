@@ -5,6 +5,10 @@ import {handleTruthWeaverSandboxCheckout} from './truthweaver-sandbox-checkout.m
 import {merchantRoute, sandboxAccountConflicts, STRIPE_MERCHANTS} from './merchant-routes.mjs';
 export {validatePurchase,JbhOrderBook};
 const ACCOUNT = STRIPE_MERCHANTS.jussco.accountId;
+const SITE_BILLING = Object.freeze({
+  promptos: {prefix:'PROMPTOS_SITE_BILLING', origin:'https://promptos.foundercontrolroom.org', path:'/account', entitlement:'promptos.personal_prompts'},
+  chief: {prefix:'CHIEF_SITE_BILLING', origin:'https://chief.jussco.chatgpt.site', path:'/app/billing'},
+});
 export const PRODUCTS = Object.freeze({promptos:'PromptOS',chief:'Chief',thinktank:'Think Tank',sol:'SolContinuity',fcr:'Founder Control Room',protect_one:'Juss Protect Me — Model One',protect_two:'Juss Protect Me 2 — Model Two',protect_one_business:'Juss Protect Me — Model One (Business)',protect_two_business:'Juss Protect Me 2 — Model Two (Business)'});
 export const PRODUCT_IDS=Object.freeze({promptos:'prod_VZSVPKfsqwNYrQ',chief:'prod_VZSVv3oRoIAd8k',thinktank:'prod_VZSV48t06PDhP6',sol:'prod_VZSVrCa3mDPDtl',fcr:'prod_VZSVoNjmYqE90K'});
 // Protect live plans, prepared for the Juss & Co merchant account (ACCOUNT
@@ -101,7 +105,7 @@ async function identity(request,env){
   const r=await env.AUTH.fetch(new Request('https://auth.internal/verify',{method:'POST',headers:{authorization:token,'content-type':'application/json'},body:JSON.stringify({audience:'jusspay'})}));
   if(!r.ok) fail(401,'authentication_required');
   const u=await r.json();
-  if(typeof u.subject!=='string'||!u.subject.length||u.subject.length>200||u.subject.startsWith('sites:promptos:')||u.audience!=='jusspay'||!Number.isFinite(u.expiresAt)||u.expiresAt<=Date.now()/1000) fail(401,'invalid_identity');
+  if(typeof u.subject!=='string'||!u.subject.length||u.subject.length>200||u.subject.startsWith('sites:')||u.audience!=='jusspay'||!Number.isFinite(u.expiresAt)||u.expiresAt<=Date.now()/1000) fail(401,'invalid_identity');
   return u.subject;
 }
 export async function boundedText(request,limit){
@@ -113,41 +117,45 @@ export async function boundedText(request,limit){
   return new TextDecoder('utf-8',{fatal:true}).decode(bytes);
 }
 async function routeUser(env,subject,path,body){return env.BILLING.get(env.BILLING.idFromName(`${env.STRIPE_LIVE==='true'?'live':'test'}:${subject}`)).fetch(new Request(`https://billing.internal${path}`,{method:'POST',body:JSON.stringify({...body,subject})}));}
-async function promptosSiteBilling(request,env,operation){
-  const key=env.PROMPTOS_SITE_BILLING_KEY;
+async function siteBillingRequest(request,env,product,operation){
+  const site=SITE_BILLING[product];
+  const key=env[site.prefix+'_KEY'];
   const supplied=request.headers.get('authorization')?.match(/^Bearer ([^\s]{32,256})$/)?.[1];
   if(!key||key.length<32||key.length>256||!supplied)fail(401,'authentication_required');
   const [expected,actual]=await Promise.all([digest(key),digest(supplied)]);
   let difference=0;for(let i=0;i<expected.length;i++)difference|=expected.charCodeAt(i)^actual.charCodeAt(i);
   if(difference)fail(401,'authentication_required');
   if(request.method!=='POST')fail(405,'method_not_allowed');
-  if(env.PROMPTOS_SITE_BILLING_ENABLED!=='true'||env.STRIPE_LIVE!=='true'||
-     env.PROMPTOS_SITE_BILLING_ORIGIN!=='https://promptos.foundercontrolroom.org')fail(503,'site_billing_unavailable');
+  const entitlement=site.entitlement || env[site.prefix+'_ENTITLEMENT'];
+  if(env[site.prefix+'_ENABLED']!=='true'||env.STRIPE_LIVE!=='true'||
+     env[site.prefix+'_ORIGIN']!==site.origin||
+     (!site.entitlement&&!/^chief\.[a-z0-9_.-]{1,94}$/.test(entitlement||''))||
+     Object.entries(SITE_BILLING).some(([name,other])=>name!==product&&env[other.prefix+'_KEY']===key))fail(503,'site_billing_unavailable');
   ready(env);
   const raw=await boundedText(request,4096);let input;
   try{input=JSON.parse(raw);}catch{fail(400,'invalid_json');}
-  if(input?.product!=='promptos'||typeof input.subject!=='string'||! /^[A-Za-z0-9_:@.-]{1,180}$/.test(input.subject))fail(400,'invalid_site_account');
-  const subject=`sites:promptos:${input.subject}`;
+  if(input?.product!==product||typeof input.subject!=='string'||! /^[A-Za-z0-9_:@.-]{1,180}$/.test(input.subject))fail(400,'invalid_site_account');
+  const subject=`sites:${product}:${input.subject}`;
   if(operation==='membership'){
     const response=await routeUser(env,subject,'/entitlements',{});
     if(!response.ok)fail(503,'membership_unavailable');
     const {entitlements}=await response.json();
-    const current=entitlements.find(row=>row.product==='promptos'&&row.entitlements.includes('promptos.personal_prompts'));
-    return json({subject:input.subject,product:'promptos',mode:'live',status:current?'active':'inactive',
+    const current=entitlements.find(row=>row.product===product&&row.entitlements.includes(entitlement));
+    return json({subject:input.subject,product,mode:'live',status:current?'active':'inactive',
       ...(current?{paidThrough:new Date(current.until*1000).toISOString()}:{})});
   }
   if(env.PAYMENTS_ENABLED!=='true'||!introEnabled(env)||env.APPROVED_REFUND_POLICY!=='account_hold')fail(503,'checkout_unavailable');
-  const plan=plans(env).promptos;
-  if(!plan?.intro?.tax||!plan.entitlements.includes('promptos.personal_prompts'))fail(503,'checkout_unavailable');
-  if(operation==='offer')return json({subject:input.subject,product:'promptos',...introOffer(plan,env)});
-  const response=await routeUser(env,subject,'/checkout',{product:'promptos',introConsent:input.introConsent,returnOrigin:env.PROMPTOS_SITE_BILLING_ORIGIN});
+  const plan=plans(env)[product];
+  if(!plan?.intro?.tax||!plan.entitlements.includes(entitlement))fail(503,'checkout_unavailable');
+  if(operation==='offer')return json({subject:input.subject,product,...introOffer(plan,env)});
+  const response=await routeUser(env,subject,'/checkout',{product,introConsent:input.introConsent,returnAccountUrl:site.origin+site.path});
   if(!response.ok)return response;
-  return json({...await response.json(),subject:input.subject,product:'promptos'});
+  return json({...await response.json(),subject:input.subject,product});
 }
 export default {async fetch(request,env){try{
   const url=new URL(request.url);
-  const siteBilling=url.pathname.match(/^\/v1\/promptos\/(membership|offer|checkout)$/);
-  if(siteBilling)return await promptosSiteBilling(request,env,siteBilling[1]);
+  const siteBilling=url.pathname.match(/^\/v1\/(promptos|chief)\/(membership|offer|checkout)$/);
+  if(siteBilling)return await siteBillingRequest(request,env,siteBilling[1],siteBilling[2]);
   // Site bridge is deliberately sandbox-only, including when bound to the wrong worker.
   if(url.pathname.startsWith('/site-sandbox/')){
     if(env.STRIPE_LIVE!=='false'||! /^(?:sk|rk)_test_/.test(env.STRIPE_SECRET_KEY||''))return json({error:'sandbox_only'},503);
@@ -300,8 +308,10 @@ export class BillingAccount {
          !Array.isArray(allowedProducts)||!allowedProducts.includes(price.product.id))
          fail(503,'introductory_discount_mismatch');
     }
-    const returnOrigin=input.returnOrigin||this.env.APP_ORIGIN;
-    const fingerprint=await digest(JSON.stringify([p.priceId,p.unitAmount,p.currency,p.interval,p.entitlements,p.termsUrl,returnOrigin,'automatic_tax_v1',...(p.intro?[p.intro]:[])]));
+    const returnAccountUrl=input.returnAccountUrl||`${this.env.APP_ORIGIN}/account`;
+    // Preserve existing checkout attempt fingerprints for the original return path.
+    const returnTarget=returnAccountUrl.endsWith('/account')?returnAccountUrl.slice(0,-8):returnAccountUrl;
+    const fingerprint=await digest(JSON.stringify([p.priceId,p.unitAmount,p.currency,p.interval,p.entitlements,p.termsUrl,returnTarget,'automatic_tax_v1',...(p.intro?[p.intro]:[])]));
     let attempt=await this.state.storage.get(`checkout:${input.product}`);
     // Upgrade any pre-release string receipt to an explicit attempt record.
     if(typeof attempt==='string')attempt={id:attempt};
@@ -332,8 +342,8 @@ export class BillingAccount {
     if(!attempt){attempt={key:crypto.randomUUID(),fingerprint,createdAt:Date.now()};await this.state.storage.put(`checkout:${input.product}`,attempt);}
     const sessionForm={mode:'subscription',customer,
       'line_items[0][price]':p.priceId,'line_items[0][quantity]':'1',
-      success_url:`${returnOrigin}/account?checkout=processing`,
-      cancel_url:`${returnOrigin}/account?checkout=cancelled`,
+      success_url:`${returnAccountUrl}?checkout=processing`,
+      cancel_url:`${returnAccountUrl}?checkout=cancelled`,
       client_reference_id:input.subject,'metadata[jusspay_product]':input.product,
       'subscription_data[metadata][jusspay_subject]':input.subject,
       'subscription_data[metadata][jusspay_product]':input.product};
