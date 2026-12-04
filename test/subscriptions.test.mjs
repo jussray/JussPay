@@ -257,3 +257,26 @@ test('business tier plans are catalogued at business prices but refuse purchase 
   assert.equal(checkout.status,503);
   assert.equal((await checkout.json()).error,'plan_not_published');
 });
+
+
+test('legacy Protect subscription creation and checkout cannot bypass introductory mode',async()=>{
+  for(const plan of ['one','two','one_business','two_business']){
+    const h=await subsEnv(plan),e=h.env;
+    e.INTRODUCTORY_OFFERS_ENABLED='true';
+    let providerCalls=0;
+    e.STRIPE_FETCH=async()=>{providerCalls++;throw Error('unexpected provider call');};
+    for(const path of ['/subscriptions/orders','/subscriptions/checkout']){
+      const r=await worker.fetch(request(path,'POST',{plan,purchase_id:'purchase_123'}),e);
+      assert.equal(r.status,503,plan+' '+path);
+      assert.equal((await r.json()).error,'introductory_offer_required');
+    }
+    assert.equal(providerCalls,0);
+    assert.equal((await h.getOrder('purchase_123')).session_id,null);
+    const status=await worker.fetch(statusRequest(),e);
+    assert.equal(status.status,200);
+    assert.equal((await status.json()).billing_state,'pending');
+    const entitlement=await worker.fetch(request('/subscriptions/entitlement?plan='+plan,'GET'),e);
+    assert.equal(entitlement.status,200);
+    assert.equal((await entitlement.json()).billing_active,false);
+  }
+});

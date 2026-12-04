@@ -27,6 +27,12 @@ Record UTC date, scope, evidence references, exact revision, observed result, ex
 - Keep existing verified payment links and the registered Beauty webhook unchanged. A registered destination and a passing fixture are not proof of accepted provider delivery or durable order fulfillment. Before any new rollout, collect a redacted Beauty delivery receipt and demonstrate isolated Stripe test-mode delivery, refund handling and a single durable order after retry. Verify receipt transport separately from settlement.
 - Rollback before deployment: drop this candidate. After an authorized deployment, use a reviewed reversal that preserves paused or approved state, credentials and the receipt chain; do not roll back onto a historically armed release. No production configuration, charges, external delivery or account changes were made during this local pass.
 
+## 2026-12-04: production-ready catalog must have an eligible offer
+
+- Source baseline: `2eddf32c9b028e958c1306139a0739c379798939`. Regression: the production configuration audit accepted a sandbox-only introductory plan, or a PromptOS plan without a required intro, as purchasable configuration. Both negative cases failed before the fix.
+- The public catalog and read-only readiness script now use the same offer eligibility rule for this check. A sandbox-only plan does not make the live catalog ready or prevent another eligible product from passing the configuration check. Provider readiness, checkout, payments, permissions and release gates remain separate; this change does not enable billing.
+- Local verification: syntax and public source-parity checks passed; 353 tests passed, zero skipped. Rollback: revert the isolated readiness correction; no migration or provider settings change is required.
+
 ## 2026-12-04: Exact Match Engine subscription sandbox candidate
 
 - Core JussPay is the sole billing authority. Exact Match has a separate
@@ -62,22 +68,8 @@ or claim the app checkout or entitlement path ran. Running against prepared
 fixtures proves only the auditor behavior. Use separate receipts for the actual
 checkout, webhook, independent release identity, and signed-in entitlement.
 
-### Shared first-month enrollment policy (sandbox-only)
+## 2026-12-04: reconcile Exact Match sandbox with reviewed first-month policy
 
-The optional `PORTFOLIO_FIRST_MONTH_POLICY=sandbox_required` setting tests
-central enforcement for registered JussPay subscription products. Both catalog
-availability and authenticated enrollment reject a missing $1 first-month
-offer instead of falling back to the regular charge. Each app retains its
-own approved recurring price and terms; the policy does not create prices,
-plans, product mappings, Stripe objects, or entitlement overrides. Coupons
-must target one product. Legacy test subscription order creation and checkout
-cannot bypass this gate; previously recorded entitlements and one-time orders
-remain separate. The unset or `off` setting leaves baseline behavior unchanged.
-
-Test-only enrollment cannot run with live keys. No storefront, product
-identity, guest usage quota, or game configuration is changed. Excluded
-retail and unfinished-game lanes are not admitted to this subscription
-registry. Products not yet integrated with JussPay remain unverified. Before
-any live rollout, classify each application, test its public and signed-in
-access limits, bind exactly its approved price and merchant, verify its actual
-sandbox invoices, and separately implement and review the live checkout gate.
+- Based on merged JussPay main `2cc28d0f666d50c19e00a73a8de58add2d9cc7ec`; reconciles the existing sandbox evidence branch at `a47304f44fd28669db8a3e611727faf6fa269386` without maintaining two independent first-month switches.
+- Retains the reviewed `INTRODUCTORY_OFFERS_ENABLED` contract for new subscriptions, the independent default-off Exact Match sandbox and checkout gates, current pause handling, and the read-only exact $1 first-invoice and $19 renewal verifier. An offer with the wrong key, missing tax configuration, a shared coupon, or paused Exact Match enrollment cannot send a customer to checkout.
+- Verification: `npm run check`; `npm test` passed 370 tests (0 skipped). Four new assertions failed on the unreconciled staging candidate before the corrections. No live Stripe event, charge, deployment, merchant configuration, or production flag was changed. Next: exact candidate hosted CI, review, and independently authorized sandbox provider invoice proof. Rollback: keep checkout paused and revert the review branch through normal Git history if required.
