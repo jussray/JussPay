@@ -1,0 +1,93 @@
+{
+  "schemaVersion": "1.0",
+  "projectId": "jusspay",
+  "repository": {
+    "provider": "github",
+    "identifier": "jussray/JussPay",
+    "defaultBranch": "main"
+  },
+  "verification": {
+    "requiredSignals": [
+      {
+        "id": "verify",
+        "name": "verify",
+        "required": true
+      }
+    ]
+  },
+  "capabilities": [
+    {
+      "id": "payment-source-verification",
+      "description": "Isolated syntax and behavior checks; does not authorize charging, settlement, or deployment.",
+      "status": "active",
+      "evidencePaths": [
+        ".github/workflows/verify.yml",
+        "package.json",
+        "PAYMENT_SAFETY_GATE.md",
+        "test/control-room-federation.test.mjs"
+      ],
+      "requiredSignals": [
+        "verify"
+      ],
+      "usageAssertions": [
+        {
+          "id": "source-check-1",
+          "path": ".github/workflows/verify.yml",
+          "marker": "npm run check"
+        },
+        {
+          "id": "source-check-2",
+          "path": ".github/workflows/verify.yml",
+          "marker": "npm test"
+        }
+      ]
+    }
+  ],
+  "buildAssist": {
+    "enabled": false,
+    "riskLevel": "high"
+  },
+  "privacy": {
+    "allowlistedPacketFields": [
+      "projectId",
+      "repository.provider",
+      "repository.identifier",
+      "commitSha",
+      "branch",
+      "manifestHash",
+      "generatedAt",
+      "runner.provider",
+      "runner.runId",
+      "runner.detailsUrl",
+      "checks.id",
+      "checks.name",
+      "checks.required",
+      "checks.status",
+      "checks.detailsUrl",
+      "capabilities.id",
+      "capabilities.claimedStatus",
+      "capabilities.observedStatus",
+      "capabilities.evidencePaths",
+      "capabilities.usageAssertionIds",
+      "capabilities.failedUsageAssertionIds",
+      "capabilities.reason"
+    ],
+    "forbiddenData": [
+      "source code contents",
+      "usage assertion marker text in runner packets",
+      "commit messages",
+      "pull request title or body",
+      "provider sender, user, author, reviewer, or committer identities",
+      "email addresses",
+      "secrets or credentials",
+      "raw logs containing secrets",
+      "customer or user content",
+      "voice transcripts",
+      "private product database rows",
+      "payment instrument data",
+      "merchant credentials",
+      "customer identifiers",
+      "private payment or order records"
+    ]
+  }
+}
