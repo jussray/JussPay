@@ -411,6 +411,8 @@ export class BillingAccount {
     let r;
     if(path==='/subscriptions/orders'||path==='/subscriptions/checkout'){
       const gate=gated();if(gate)return gate;
+      // Legacy Protect orders use full-price sandbox plans; never bypass the central intro contract.
+      if(env.INTRODUCTORY_OFFERS_ENABLED==='true')return json({error:'introductory_offer_required'},503);
       const parsed=parseRaw();if(parsed.error)return parsed.error;
       r=path==='/subscriptions/orders'?await createTestOrder(store,input.subject,parsed.value):await checkoutTestSubscription(store,env,fetchImpl,input.subject,parsed.value,await this.state.storage.get('customer'));
     }else if(path==='/subscriptions/entitlement'||path==='/subscriptions/status'){
