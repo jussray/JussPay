@@ -139,6 +139,13 @@ export function priceOrder(env,input){
     return {sku,name:p.name,vendor:p.vendor,unitAmount:p.unitAmount,quantity,
       ...(automaticTax?{taxCode:p.taxCode}:{}),...(binding?{stripePriceId:binding.priceId,stripeProductId:binding.productId}:{})};
   });
+  // The storefront supplies these from its own approved catalog, never from
+  // the shopper's request. JussPay's catalog remains the pricing authority.
+  if(input.expectedUnitAmounts!==undefined){
+    const expected=input.expectedUnitAmounts;
+    if(!expected||typeof expected!=='object'||Array.isArray(expected)||Object.keys(expected).length!==items.length||
+      items.some(item=>!Object.hasOwn(expected,item.sku)||expected[item.sku]!==item.unitAmount))fail(409,'jbh_storefront_price_mismatch');
+  }
   const subtotal=items.reduce((n,x)=>n+x.unitAmount*x.quantity,0);
   const speed=input.shipping==='express'?'express':'standard';
   const shipping=speed==='express'?ship.express:(ship.freeStandardOver!==null&&subtotal>=ship.freeStandardOver?0:ship.standard);
@@ -300,7 +307,8 @@ export async function handleJbh(request,env){
       if(live)liveVendorAuthority(env,Object.entries(jbhCatalog(env)).map(([sku,p])=>({sku,vendor:p.vendor})));
       await requireLivePrivateReceiverReady(env);
       await jbhAccount(env,true);
-      return json({ready:true,mode:live?'live':'sandbox',chargesEnabled:true});
+      return json({ready:true,mode:live?'live':'sandbox',chargesEnabled:true,
+        unitAmounts:Object.fromEntries(Object.entries(catalog).map(([sku,product])=>[sku,product.unitAmount]))});
     }
     if(path==='/jbh/checkout'||path.startsWith('/jbh/orders/')){
       jbhReady(env);
