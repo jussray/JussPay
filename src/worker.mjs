@@ -73,8 +73,8 @@ function validAutomaticTax(session){
 function introEnabled(env){
   return env.STRIPE_LIVE==='true'?env.LIVE_INTRODUCTORY_OFFERS_ENABLED==='true':env.STRIPE_LIVE==='false'&&env.INTRODUCTORY_OFFERS_ENABLED==='true';
 }
-function requiresIntro(product,env){
-  return env.STRIPE_LIVE==='true'||(product==='promptos'&&env.INTRODUCTORY_OFFERS_ENABLED==='true');
+function requiresIntro(env){
+  return env.STRIPE_LIVE==='true'||introEnabled(env);
 }
 function introOffer(plan,env){
   return {billingMode:env.STRIPE_LIVE==='true'?'live':'test',firstInvoiceAmountMinor:100,renewalAmountMinor:plan.unitAmount,currency:'usd',interval:'month',termsUrl:plan.termsUrl};
@@ -172,7 +172,7 @@ export default {async fetch(request,env){try{
     const catalog=plans(env);let operational=true;try{ready(env);if(env.APPROVED_REFUND_POLICY!=='account_hold')fail(503,'refund_policy_not_approved');}catch{operational=false;}return json(Object.entries(PRODUCTS).map(([id,name])=>({
       id,name,
       purchaseStatus:operational&&env.PAYMENTS_ENABLED==='true'&&catalog[id]&&
-        (!requiresIntro(id,env)||catalog[id].intro)&&
+        (!requiresIntro(env)||catalog[id].intro)&&
         (!catalog[id].intro||(catalog[id].intro.tax&&introEnabled(env)))
         ?'requires_provider_validation':'unavailable',
       providerAvailabilityVerified:false,offerConfigured:Boolean(catalog[id]),
@@ -192,6 +192,19 @@ export default {async fetch(request,env){try{
   const ORDER_PATHS=['/subscriptions/orders','/subscriptions/checkout','/subscriptions/status','/subscriptions/entitlement','/orders/checkout'];
   if((ORDER_PATHS.includes(url.pathname)||url.pathname==='/checkout') && env.PAYMENTS_ENABLED!=='true')return json({error:'payments_disabled'},503);
   ready(env,url.pathname==='/webhook');
+  if(url.pathname==='/offer'){
+    if(request.method!=='GET')fail(405,'method_not_allowed');
+    await identity(request,env);
+    const products=url.searchParams.getAll('product');
+    if(products.length!==1||!Object.hasOwn(PRODUCTS,products[0]))fail(404,'product_not_available');
+    const [product]=products;
+    const plan=plans(env)[product];
+    if(env.PAYMENTS_ENABLED!=='true'||env.APPROVED_REFUND_POLICY!=='account_hold'||
+       !introEnabled(env)||!plan?.intro?.tax||!Object.hasOwn(stripeConfiguration(env).products,product)){
+      fail(503,'checkout_unavailable');
+    }
+    return json({product,...introOffer(plan,env),providerAvailabilityVerified:false});
+  }
   if(url.pathname==='/webhook' && request.method==='POST'){
     const raw=await boundedText(request,262144);
     if(!await verifySignature(raw,request.headers.get('stripe-signature'),env.STRIPE_WEBHOOK_SECRET)) fail(400,'invalid_signature');
@@ -248,7 +261,7 @@ export class BillingAccount {
     if(path==='/checkout'&&this.env.APPROVED_REFUND_POLICY!=='account_hold')fail(503,'refund_policy_not_approved');
     if(path==='/checkout'&&await this.state.storage.get('suspended'))fail(409,'billing_account_suspended');
     // A promised $1 first month must never silently turn into regular-price checkout.
-    if(path==='/checkout'&&!selectedPlan.intro&&(input.introConsent!==undefined||requiresIntro(input.product,this.env)))fail(503,'introductory_offer_required');
+    if(path==='/checkout'&&!selectedPlan.intro&&(input.introConsent!==undefined||requiresIntro(this.env)))fail(503,'introductory_offer_required');
     if(path==='/checkout'&&selectedPlan.intro){
       const p=selectedPlan,c=input.introConsent;
       if(!p.intro.tax)fail(503,'introductory_tax_configuration_required');

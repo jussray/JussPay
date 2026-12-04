@@ -19,6 +19,12 @@ Reconcile current main, PR checks and serving release. Investigate new project-s
 
 Record UTC date, scope, evidence references, exact revision, observed result, explicit unknowns, and next action. Deduplicate by repository/commit, run ID, or deployment ID. Record only non-sensitive repository evidence; keep email and Drive contents private. A checkpoint is not an authorization grant, credential store or substitute for tests.
 
+## Portfolio app subscription rollout
+
+- Candidate based on `5d4c0dd5f0e7cf3b94e604bb9799d210dbed93bf`. The shared authenticated offer path and synthetic quote, checkout, first invoice and entitlement checks cover Chief, Think Tank, SOL and FCR. PromptOS keeps its existing separate Sites authentication path.
+- Live Stripe merchant readback on 2026-12-04 UTC: charging and payouts disabled, account details marked unsubmitted, provider reason `requirements.pending_verification`. Production enrollment remains unverified. No provider settings were changed.
+- Next action: bind each app's verified account to its own approved plan and enforce its product entitlement on paid routes. Run a deployed Stripe test-mode quote-to-webhook and app-access check before enabling the equivalent live plan. Keep storefronts and exempt unfinished games outside the rollout.
+
 ## 2026-12-01: central merchant routing candidate
 
 - Verified source baseline: `07185ff2bdc6512042568bcb0690625fb298f873`. Three local negative cases reproduced cross-merchant sandbox configuration before this fix; the full suite passed after the guard. Retest with `npm run check && npm test`.

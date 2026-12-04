@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import worker, { plans } from '../src/worker.mjs';
+import worker, { plans, PRODUCT_IDS } from '../src/worker.mjs';
 import { combinedEnv } from './harness.mjs';
 
 const product='promptos';
@@ -16,10 +16,11 @@ const consent=Object.freeze({
 });
 
 function scenario({intro=plan.intro,renewalConsent=consent,invalidCoupon=false,firstInvoicePaid=true,
-  sessionTotal=100,invoiceTotal=100,invoicePrice=plan.priceId,wrongMode=false,live=false}={}) {
+  sessionTotal=100,invoiceTotal=100,invoicePrice=plan.priceId,wrongMode=false,live=false,
+  app=product, renewal=plan.unitAmount, entitlements=plan.entitlements}={}) {
   const {env,billing,state}=combinedEnv({subject:'person-a'});
-  const config={...plan,intro};
-  env.APPROVED_PLANS=JSON.stringify({[product]:config});
+  const config={...plan,intro,unitAmount:renewal,entitlements};
+  env.APPROVED_PLANS=JSON.stringify({[app]:config});
   env.INTRODUCTORY_OFFERS_ENABLED='true';
   if(live){env.STRIPE_LIVE='true';env.LIVE_INTRODUCTORY_OFFERS_ENABLED='true';env.STRIPE_SECRET_KEY='sk_live_FIXTURE';}
   env.APP_ORIGIN='https://merchant.example';
@@ -34,14 +35,14 @@ function scenario({intro=plan.intro,renewalConsent=consent,invalidCoupon=false,f
     if(path==='/v1/customers')return Response.json({id:'cus_persona'});
     if(path==='/v1/customers/cus_persona')return Response.json({id:'cus_persona',livemode:live,metadata:{jusspay_subject:'person-a'}});
     if(path==='/v1/prices/price_introrenewal')return Response.json({
-      id:plan.priceId,active:true,livemode:live,unit_amount:1900,currency:'usd',
-      tax_behavior:'inclusive',product:{id:'prod_VZSVPKfsqwNYrQ',active:true,livemode:live,tax_code:'txcd_10105001'},
+      id:plan.priceId,active:true,livemode:live,unit_amount:renewal,currency:'usd',
+      tax_behavior:'inclusive',product:{id:PRODUCT_IDS[app],active:true,livemode:live,tax_code:'txcd_10105001'},
       recurring:{interval:'month',interval_count:1,usage_type:'licensed'}
     });
     if(path==='/v1/coupons/coupon_intro_once')return Response.json({
       id:'coupon_intro_once',valid:true,livemode:live,duration:invalidCoupon?'forever':'once',
-      amount_off:1800,currency:'usd',percent_off:null,
-      applies_to:{products:['prod_VZSVPKfsqwNYrQ']}
+      amount_off:renewal-100,currency:'usd',percent_off:null,
+      applies_to:{products:[PRODUCT_IDS[app]]}
     });
     if(path==='/v1/checkout/sessions/cs_intro')return Response.json({
       id:'cs_intro',customer:'cus_persona',status:'open',mode:'subscription',
@@ -51,7 +52,7 @@ function scenario({intro=plan.intro,renewalConsent=consent,invalidCoupon=false,f
       livemode:live,amount_total:sessionTotal,automatic_tax:{enabled:true,status:'requires_location_inputs'},billing_address_collection:'required',url:'https://checkout.stripe.com/c/test_intro'});
     if(path==='/v1/subscriptions/sub_intro')return Response.json({
       id:'sub_intro',customer:'cus_persona',status:'active',latest_invoice:latestInvoice,automatic_tax:{enabled:true},
-      metadata:{jusspay_subject:'person-a',jusspay_product:'promptos',jusspay_intro:'usd_100_first_month_v1'},
+      metadata:{jusspay_subject:'person-a',jusspay_product:app,jusspay_intro:'usd_100_first_month_v1'},
       items:{data:[{quantity:1,price:{id:plan.priceId},current_period_end:Date.now()/1000+3600}]}
     });
     if(path==='/v1/invoices/in_first')return Response.json({
@@ -65,7 +66,7 @@ function scenario({intro=plan.intro,renewalConsent=consent,invalidCoupon=false,f
   };
   const checkout=()=>worker.fetch(new Request('https://billing.example/checkout',{
     method:'POST',headers:{authorization:'Bearer person-a','Content-Type':'application/json'},
-    body:JSON.stringify({product,introConsent:renewalConsent,unitAmount:1,priceId:'price_attacker'})
+    body:JSON.stringify({product:app,introConsent:renewalConsent,unitAmount:1,priceId:'price_attacker'})
   }),env);
   const ev=(id='evt_first')=>billing.event({event:{id,type:'invoice.paid',data:{object:{
     customer:'cus_persona',subscription:'sub_intro'
@@ -80,6 +81,42 @@ test('optional introductory contract must be exact, approved and first USD $1',(
     {renewalConsentRequired:false}
   ])assert.throws(()=>plans({APPROVED_PLANS:JSON.stringify({promptos:{...plan,intro:{...plan.intro,...invalid}}})}),/unapproved_intro_offer/);
   assert.equal(plans({APPROVED_PLANS:JSON.stringify({promptos:plan})}).promptos.intro.firstInvoiceAmountMinor,100);
+});
+
+for(const [app,renewal] of Object.entries({chief:2900,thinktank:2100,sol:1600,fcr:3300})){
+  test(`${app} quotes $1, checks its own renewal, and unlocks only its own paid entitlement`,async()=>{
+    const entitlements=[`${app}.fixture_access`];
+    const s=scenario({app,renewal,entitlements,live:true,renewalConsent:{...consent,renewalAmountMinor:renewal}});
+    const offer=await worker.fetch(new Request(`https://billing.example/offer?product=${app}`,{headers:{authorization:'Bearer person-a'}}),s.env);
+    assert.equal(offer.status,200);
+    assert.deepEqual(await offer.json(),{product:app,billingMode:'live',firstInvoiceAmountMinor:100,
+      renewalAmountMinor:renewal,currency:'usd',interval:'month',termsUrl:plan.termsUrl,providerAvailabilityVerified:false});
+    assert.deepEqual(s.calls,[]);
+    assert.equal((await s.checkout()).status,200);
+    assert.deepEqual(await s.billing.readEntitlements(),[]);
+    await s.ev();
+    const rights=await s.billing.readEntitlements();
+    assert.deepEqual(rights.map(row=>({product:row.product,entitlements:row.entitlements})),[{product:app,entitlements}]);
+    assert.equal((await s.checkout()).status,409);
+  });
+}
+
+test('portfolio offers require an account and approved mapped terms, with storefronts outside the catalog',async()=>{
+  const s=scenario({live:true});
+  const offer=(query,auth=true)=>worker.fetch(new Request('https://billing.example/offer?'+query,{
+    headers:auth?{authorization:'Bearer person-a'}:{}
+  }),s.env);
+  assert.equal((await offer('product=promptos',false)).status,401);
+  for(const id of ['jbh','sweat','sync_party_game','storyengine','truthweaver','bip','parent_bridge']){
+    assert.equal((await offer('product='+id)).status,404);
+  }
+  assert.equal((await offer('product=promptos&product=chief')).status,404);
+  assert.equal((await offer('product=chief')).status,503);
+  s.env.APPROVED_PLANS=JSON.stringify({protect_one:plan});
+  assert.equal((await offer('product=protect_one')).status,503);
+  s.env.LIVE_INTRODUCTORY_OFFERS_ENABLED='false';
+  assert.equal((await offer('product=promptos')).status,503);
+  assert.deepEqual(s.calls,[]);
 });
 
 test('explicit live configuration creates a $1 checkout and waits for the live first invoice',async()=>{
