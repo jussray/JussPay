@@ -68,7 +68,7 @@ export function plans(env){
 }
 // Plan eligibility only; this does not prove provider or checkout readiness.
 export function catalogOfferAvailable(product,plan,env){
-  return Boolean(plan && (product!=='promptos'||plan.intro) &&
+  return Boolean(plan && ((product!=='promptos'&&env.INTRODUCTORY_OFFERS_ENABLED!=='true')||plan.intro) &&
     (!plan.intro||(env.INTRODUCTORY_OFFERS_ENABLED==='true'&&env.STRIPE_LIVE==='false')));
 }
 function ready(env,webhook=false){stripeConfiguration(env);if(!env.STRIPE_SECRET_KEY || !env.STRIPE_WEBHOOK_SECRET || !env.STRIPE_API_VERSION || !env.BILLING || !['true','false'].includes(env.STRIPE_LIVE))fail(503,'billing_not_configured');if(!webhook&&(!env.AUTH || !env.APP_ORIGIN || !env.APP_ORIGIN.startsWith('https://') || new URL(env.APP_ORIGIN).origin!==env.APP_ORIGIN)) fail(503,'billing_not_configured');}
@@ -210,7 +210,7 @@ export class BillingAccount {
     if(path==='/checkout'&&await this.state.storage.get('suspended'))fail(409,'billing_account_suspended');
     // A promised $1 first month must never silently turn into regular-price checkout.
     if(path==='/checkout'&&!selectedPlan.intro&&(input.introConsent!==undefined||
-      (input.product==='promptos'&&(this.env.INTRODUCTORY_OFFERS_ENABLED==='true'||this.env.STRIPE_LIVE==='true'))))fail(503,'introductory_offer_required');
+      (this.env.INTRODUCTORY_OFFERS_ENABLED==='true'||(input.product==='promptos'&&this.env.STRIPE_LIVE==='true'))))fail(503,'introductory_offer_required');
     if(path==='/checkout'&&selectedPlan.intro){
       const p=selectedPlan,c=input.introConsent;
       if(!p.intro.tax)fail(503,'introductory_tax_configuration_required');
