@@ -66,6 +66,11 @@ export function plans(env){
   }
   return values;
 }
+// Plan eligibility only; this does not prove provider or checkout readiness.
+export function catalogOfferAvailable(product,plan,env){
+  return Boolean(plan && ((product!=='promptos'&&env.INTRODUCTORY_OFFERS_ENABLED!=='true')||plan.intro) &&
+    (!plan.intro||(env.INTRODUCTORY_OFFERS_ENABLED==='true'&&env.STRIPE_LIVE==='false')));
+}
 function ready(env,webhook=false){stripeConfiguration(env);if(!env.STRIPE_SECRET_KEY || !env.STRIPE_WEBHOOK_SECRET || !env.STRIPE_API_VERSION || !env.BILLING || !['true','false'].includes(env.STRIPE_LIVE))fail(503,'billing_not_configured');if(!webhook&&(!env.AUTH || !env.APP_ORIGIN || !env.APP_ORIGIN.startsWith('https://') || new URL(env.APP_ORIGIN).origin!==env.APP_ORIGIN)) fail(503,'billing_not_configured');}
 function validAutomaticTax(session){
   return session.automatic_tax?.enabled===true && session.billing_address_collection==='required' && session.automatic_tax.status!=='failed';
@@ -129,9 +134,7 @@ export default {async fetch(request,env){try{
   if(url.pathname==='/catalog' && request.method==='GET'){
     const catalog=plans(env);let operational=true;try{ready(env);if(env.APPROVED_REFUND_POLICY!=='account_hold')fail(503,'refund_policy_not_approved');}catch{operational=false;}return json(Object.entries(PRODUCTS).map(([id,name])=>({
       id,name,
-      purchaseStatus:operational&&env.PAYMENTS_ENABLED==='true'&&catalog[id]&&
-        (id!=='promptos'||catalog[id].intro)&&
-        (!catalog[id].intro||(env.INTRODUCTORY_OFFERS_ENABLED==='true'&&env.STRIPE_LIVE==='false'))
+      purchaseStatus:operational&&env.PAYMENTS_ENABLED==='true'&&catalogOfferAvailable(id,catalog[id],env)
         ?'requires_provider_validation':'unavailable',
       providerAvailabilityVerified:false,offerConfigured:Boolean(catalog[id]),
       ...(catalog[id]?{unitAmount:catalog[id].unitAmount,currency:catalog[id].currency,
@@ -207,7 +210,7 @@ export class BillingAccount {
     if(path==='/checkout'&&await this.state.storage.get('suspended'))fail(409,'billing_account_suspended');
     // A promised $1 first month must never silently turn into regular-price checkout.
     if(path==='/checkout'&&!selectedPlan.intro&&(input.introConsent!==undefined||
-      (input.product==='promptos'&&(this.env.INTRODUCTORY_OFFERS_ENABLED==='true'||this.env.STRIPE_LIVE==='true'))))fail(503,'introductory_offer_required');
+      (this.env.INTRODUCTORY_OFFERS_ENABLED==='true'||(input.product==='promptos'&&this.env.STRIPE_LIVE==='true'))))fail(503,'introductory_offer_required');
     if(path==='/checkout'&&selectedPlan.intro){
       const p=selectedPlan,c=input.introConsent;
       if(!p.intro.tax)fail(503,'introductory_tax_configuration_required');
@@ -408,6 +411,8 @@ export class BillingAccount {
     let r;
     if(path==='/subscriptions/orders'||path==='/subscriptions/checkout'){
       const gate=gated();if(gate)return gate;
+      // Legacy Protect orders use full-price sandbox plans; never bypass the central intro contract.
+      if(env.INTRODUCTORY_OFFERS_ENABLED==='true')return json({error:'introductory_offer_required'},503);
       const parsed=parseRaw();if(parsed.error)return parsed.error;
       r=path==='/subscriptions/orders'?await createTestOrder(store,input.subject,parsed.value):await checkoutTestSubscription(store,env,fetchImpl,input.subject,parsed.value,await this.state.storage.get('customer'));
     }else if(path==='/subscriptions/entitlement'||path==='/subscriptions/status'){
