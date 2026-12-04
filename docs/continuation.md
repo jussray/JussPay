@@ -26,3 +26,24 @@ Record UTC date, scope, evidence references, exact revision, observed result, ex
 - StoryEngine is a mapping only. Bip and Parent Bridge require a separately verified Stripe binding; original and suspected-duplicate hair accounts are held outside routing. No fallback or credential lookup from untrusted inputs. Point Pickup and GitHub Sponsors are excluded.
 - Keep existing verified payment links and the registered Beauty webhook unchanged. A registered destination and a passing fixture are not proof of accepted provider delivery or durable order fulfillment. Before any new rollout, collect a redacted Beauty delivery receipt and demonstrate isolated Stripe test-mode delivery, refund handling and a single durable order after retry. Verify receipt transport separately from settlement.
 - Rollback before deployment: drop this candidate. After an authorized deployment, use a reviewed reversal that preserves paused or approved state, credentials and the receipt chain; do not roll back onto a historically armed release. No production configuration, charges, external delivery or account changes were made during this local pass.
+
+## 2026-12-04: Exact Match Engine subscription sandbox candidate
+
+- Core JussPay is the sole billing authority. Exact Match has a separate
+  `exact_match` SKU and `exact_match.membership` entitlement, dispatched only
+  in test mode with a test key. No reconciliation or reviewer authority is
+  granted. Both Exact Match switches default off. No Stripe IDs are seeded.
+- Require explicit agreement to $1 for the first month and $19 per month
+  thereafter. The test-only coupon must apply once, to this product alone.
+  A subscription status change cannot extend the paid-through period: the
+  exact recurring paid invoice, price, quantity, tax status, and covered
+  period must match. A nonmatching invoice grants no new time.
+- Source base `2eddf32c9b028e958c1306139a0739c379798939`; the 356 local tests
+  used simulated provider responses, not paid Stripe invoices. Runtime
+  binding, actual sandbox customer sign-in, invoices, and payout are separate
+  unverified gates. The Exact Match customer account source must be resolved
+  before publishing or deployment. Do not substitute FCR's product ID.
+- To pause new checkout after an approved sandbox deployment, turn off
+  `EXACT_MATCH_SANDBOX_CHECKOUT_ENABLED` without disabling receipt processing.
+  Preserve the paid-through records and holds. No live migration or traffic
+  changes are part of this candidate.
