@@ -78,6 +78,20 @@ export function plans(env){
   }
   return values;
 }
+// Staged subscription enrollment policy. Absence leaves current products
+// unchanged. When enabled, new eligible enrollments must use the approved
+// test-mode offer instead of silently falling back to a full-price path.
+function portfolioEnrollmentGate(env,plan){
+  const mode=env.PORTFOLIO_FIRST_MONTH_POLICY;
+  if(mode===undefined||mode==='off')return null;
+  if(mode!=='sandbox_required')return 'portfolio_intro_configuration_invalid';
+  if(env.STRIPE_LIVE!=='false'||!testKey(env))return 'portfolio_intro_sandbox_required';
+  if(env.INTRODUCTORY_OFFERS_ENABLED!=='true'||plan?.intro?.approved!==true||
+    plan.intro.firstInvoiceAmountMinor!==100||!plan.intro.tax||
+    plan.currency!=='usd'||plan.interval!=='month')return 'portfolio_intro_offer_required';
+  return null;
+}
+
 function ready(env,webhook=false){stripeConfiguration(env);if(!env.STRIPE_SECRET_KEY || !env.STRIPE_WEBHOOK_SECRET || !env.STRIPE_API_VERSION || !env.BILLING || !['true','false'].includes(env.STRIPE_LIVE))fail(503,'billing_not_configured');if(!webhook&&(!env.AUTH || !env.APP_ORIGIN || !env.APP_ORIGIN.startsWith('https://') || new URL(env.APP_ORIGIN).origin!==env.APP_ORIGIN)) fail(503,'billing_not_configured');}
 function validAutomaticTax(session){
   return session.automatic_tax?.enabled===true && session.billing_address_collection==='required' && session.automatic_tax.status!=='failed';
@@ -155,6 +169,7 @@ export default {async fetch(request,env){try{
     const catalog=plans(env);let operational=true;try{ready(env);if(env.APPROVED_REFUND_POLICY!=='account_hold')fail(503,'refund_policy_not_approved');}catch{operational=false;}return json(Object.entries(PRODUCTS).filter(([id])=>id!==EXACT_MATCH||Object.hasOwn(catalog,id)).map(([id,name])=>({
       id,name,
       purchaseStatus:operational&&env.PAYMENTS_ENABLED==='true'&&catalog[id]&&
+        !portfolioEnrollmentGate(env,catalog[id])&&
         (id!=='promptos'||catalog[id].intro)&&
         (id!==EXACT_MATCH||env.EXACT_MATCH_SANDBOX_CHECKOUT_ENABLED==='true')&&
         (!catalog[id].intro||(env.INTRODUCTORY_OFFERS_ENABLED==='true'&&env.STRIPE_LIVE==='false'))
@@ -229,6 +244,10 @@ export class BillingAccount {
     const catalog=plans(this.env);
     const selectedPlan=path==='/checkout'&&Object.hasOwn(catalog,input.product)?catalog[input.product]:null;
     if(path==='/checkout'&&!selectedPlan)fail(409,'product_not_available');
+    if(path==='/checkout'){
+      const rejected=portfolioEnrollmentGate(this.env,selectedPlan);
+      if(rejected)fail(503,rejected);
+    }
     if(path==='/checkout'&&input.product===EXACT_MATCH&&this.env.EXACT_MATCH_SANDBOX_CHECKOUT_ENABLED!=='true')fail(503,'exact_match_sandbox_checkout_paused');
     if(path==='/checkout'&&this.env.APPROVED_REFUND_POLICY!=='account_hold')fail(503,'refund_policy_not_approved');
     if(path==='/checkout'&&await this.state.storage.get('suspended'))fail(409,'billing_account_suspended');
@@ -271,7 +290,7 @@ export class BillingAccount {
          coupon.currency!=='usd' || coupon.amount_off!==p.unitAmount-100 ||
          coupon.percent_off!=null ||
          !Array.isArray(allowedProducts)||!allowedProducts.includes(price.product.id)||
-         (input.product===EXACT_MATCH&&allowedProducts.length!==1))
+         ((input.product===EXACT_MATCH||this.env.PORTFOLIO_FIRST_MONTH_POLICY==='sandbox_required')&&allowedProducts.length!==1))
          fail(503,'introductory_discount_mismatch');
     }
     const fingerprint=await digest(JSON.stringify([p.priceId,p.unitAmount,p.currency,p.interval,p.entitlements,p.termsUrl,this.env.APP_ORIGIN,'automatic_tax_v1',...(p.intro?[p.intro]:[])]));
@@ -450,6 +469,11 @@ export class BillingAccount {
     const parseRaw=()=>{const raw=input.raw||'';if(raw.length>2048)return {error:json({error:'request_too_large'},413)};try{return {value:JSON.parse(raw)};}catch{return {error:json({error:'invalid_json'},400)};}};
     let r;
     if(path==='/subscriptions/orders'||path==='/subscriptions/checkout'){
+      // Legacy test ordering has no first-month consent/price contract.
+      // Do not let it bypass the canonical flow during portfolio enrollment.
+      if(env.PORTFOLIO_FIRST_MONTH_POLICY!==undefined&&env.PORTFOLIO_FIRST_MONTH_POLICY!=='off'){
+        return json({error:'use_portfolio_intro_checkout'},503);
+      }
       const gate=gated();if(gate)return gate;
       const parsed=parseRaw();if(parsed.error)return parsed.error;
       r=path==='/subscriptions/orders'?await createTestOrder(store,input.subject,parsed.value):await checkoutTestSubscription(store,env,fetchImpl,input.subject,parsed.value,await this.state.storage.get('customer'));

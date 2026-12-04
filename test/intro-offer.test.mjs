@@ -16,19 +16,19 @@ const consent=Object.freeze({
 });
 
 function scenario({intro=plan.intro,renewalConsent=consent,invalidCoupon=false,firstInvoicePaid=true,
-  sessionTotal=100,invoiceTotal=100,invoicePrice=plan.priceId,wrongMode=false,sku=product,sharedCoupon=false,renewalOverrides={}}={}) {
+  sessionTotal=100,invoiceTotal=100,invoicePrice=plan.priceId,wrongMode=false,sku=product,sharedCoupon=false,renewalOverrides={},renewalMinor=1900}={}) {
   const {env,billing,state}=combinedEnv({subject:'person-a'});
   const exact=sku==='exact_match';
-  const stripeProduct=exact?'prod_exactmatchsandbox':'prod_VZSVPKfsqwNYrQ';
-  const config={...plan,intro,...(exact?{entitlements:['exact_match.membership']}:{})};
+  const stripeProduct=exact?'prod_exactmatchsandbox':sku===product?'prod_VZSVPKfsqwNYrQ':'prod_otherfixture';
+  const config={...plan,unitAmount:renewalMinor,intro,...(exact?{entitlements:['exact_match.membership']}:{})};
   env.APPROVED_PLANS=JSON.stringify({[sku]:config});
   if(exact){
     env.EXACT_MATCH_SANDBOX_ENABLED='true';
     env.EXACT_MATCH_SANDBOX_CHECKOUT_ENABLED='true';
-    const mapping=JSON.parse(env.TEST_STRIPE_CONFIG);
-    mapping.products[sku]=stripeProduct;
-    env.TEST_STRIPE_CONFIG=JSON.stringify(mapping);
   }
+  const mapping=JSON.parse(env.TEST_STRIPE_CONFIG);
+  mapping.products[sku]=stripeProduct;
+  env.TEST_STRIPE_CONFIG=JSON.stringify(mapping);
   env.INTRODUCTORY_OFFERS_ENABLED='true';
   env.APP_ORIGIN='https://merchant.example';
   const calls=[];
@@ -42,13 +42,13 @@ function scenario({intro=plan.intro,renewalConsent=consent,invalidCoupon=false,f
     if(path==='/v1/customers')return Response.json({id:'cus_persona'});
     if(path==='/v1/customers/cus_persona')return Response.json({id:'cus_persona',livemode:false,metadata:{jusspay_subject:'person-a'}});
     if(path==='/v1/prices/price_introrenewal')return Response.json({
-      id:plan.priceId,active:true,livemode:false,unit_amount:1900,currency:'usd',
+      id:plan.priceId,active:true,livemode:false,unit_amount:renewalMinor,currency:'usd',
       tax_behavior:'inclusive',product:{id:stripeProduct,active:true,livemode:false,tax_code:'txcd_10105001'},
       recurring:{interval:'month',interval_count:1,usage_type:'licensed'}
     });
     if(path==='/v1/coupons/coupon_intro_once')return Response.json({
       id:'coupon_intro_once',valid:true,livemode:false,duration:invalidCoupon?'forever':'once',
-      amount_off:1800,currency:'usd',percent_off:null,
+      amount_off:renewalMinor-100,currency:'usd',percent_off:null,
       applies_to:{products:sharedCoupon?[stripeProduct,'prod_other']:[stripeProduct]}
     });
     if(path==='/v1/checkout/sessions/cs_intro')return Response.json({
@@ -72,7 +72,7 @@ function scenario({intro=plan.intro,renewalConsent=consent,invalidCoupon=false,f
     if(path==='/v1/invoices/in_renewal')return Response.json({
       id:'in_renewal',customer:'cus_persona',parent:{subscription_details:{subscription:'sub_intro'}},
       livemode:false,status:'paid',billing_reason:'subscription_cycle',
-      currency:'usd',total:1900,amount_paid:1900,amount_remaining:0,automatic_tax:{enabled:true,status:'complete'},
+      currency:'usd',total:renewalMinor,amount_paid:renewalMinor,amount_remaining:0,automatic_tax:{enabled:true,status:'complete'},
       lines:{has_more:false,data:[{quantity:1,pricing:{price_details:{price:plan.priceId}},period:{end:renewalEnd}}]},
       ...renewalOverrides
     });
@@ -344,4 +344,70 @@ test('Exact Match does not increase paid-through time for unpaid, discounted or 
     assert.equal((await s.ev('evt_renewal_rejected')).status,200);
     assert.equal((await s.billing.readEntitlements())[0].until,until);
   }
+});
+
+test('portfolio enrollment advertises no full-price fallback and rejects it without contacting Stripe',async()=>{
+  for(const sku of ['fcr','chief','sol','thinktank','protect_one']){
+    const s=scenario({sku});
+    s.env.PORTFOLIO_FIRST_MONTH_POLICY='sandbox_required';
+    const applied=JSON.parse(s.env.APPROVED_PLANS);
+    delete applied[sku].intro;
+    s.env.APPROVED_PLANS=JSON.stringify(applied);
+    const cat=await worker.fetch(new Request('https://billing.example/catalog'),s.env);
+    assert.equal((await cat.json()).find(row=>row.id===sku).purchaseStatus,'unavailable');
+    const denied=await s.checkout();
+    assert.equal(denied.status,503);
+    assert.equal((await denied.json()).error,'portfolio_intro_offer_required');
+    assert.equal(s.calls.length,0);
+  }
+});
+
+test('portfolio enrollment requires a test key and rejects coupons scoped to multiple products',async()=>{
+  const badKey=scenario({sku:'chief'});
+  badKey.env.PORTFOLIO_FIRST_MONTH_POLICY='sandbox_required';
+  badKey.env.STRIPE_SECRET_KEY=['sk','live','fixture'].join('_');
+  const denied=await badKey.checkout();
+  assert.equal(denied.status,503);
+  assert.equal((await denied.json()).error,'portfolio_intro_sandbox_required');
+  assert.deepEqual(badKey.calls,[]);
+  const shared=scenario({sharedCoupon:true});
+  shared.env.PORTFOLIO_FIRST_MONTH_POLICY='sandbox_required';
+  assert.equal((await shared.checkout()).status,503);
+  assert.ok(!shared.calls.some(x=>x.path==='/v1/checkout/sessions'));
+});
+
+test('portfolio enrollment keeps the canonical offer and closes only legacy subscription writes',async()=>{
+  const s=scenario();
+  s.env.PORTFOLIO_FIRST_MONTH_POLICY='sandbox_required';
+  const send=(path)=>worker.fetch(new Request('https://billing.example'+path,{
+    method:'POST',headers:{authorization:'Bearer person-a','Content-Type':'application/json'},body:'{}'
+  }),s.env);
+  for(const path of ['/subscriptions/orders','/subscriptions/checkout']){
+    const denied=await send(path);
+    assert.equal(denied.status,503);
+    assert.equal((await denied.json()).error,'use_portfolio_intro_checkout');
+  }
+  const retail=await send('/orders/checkout');
+  assert.notEqual((await retail.json()).error,'use_portfolio_intro_checkout');
+  const s2=scenario({sku:'exact_match'});
+  s2.env.PORTFOLIO_FIRST_MONTH_POLICY='sandbox_required';
+  const good=await s2.checkout();
+  assert.equal(good.status,200);
+  assert.equal((await good.json()).firstInvoiceAmountMinor,100);
+});
+
+
+test('portfolio checkout uses each app renewal price and still requires a real account',async()=>{
+  const s=scenario({sku:'chief',renewalMinor:749,renewalConsent:{...consent,renewalAmountMinor:749}});
+  s.env.PORTFOLIO_FIRST_MONTH_POLICY='sandbox_required';
+  const guest=await worker.fetch(new Request('https://billing.example/checkout',{
+    method:'POST',headers:{'content-type':'application/json'},
+    body:JSON.stringify({product:'chief'})
+  }),s.env);
+  assert.equal(guest.status,401);
+  assert.deepEqual(s.calls,[]);
+  const r=await s.checkout();
+  assert.equal(r.status,200);
+  const purchase=await r.json();
+  assert.deepEqual([purchase.firstInvoiceAmountMinor,purchase.renewalAmountMinor],[100,749]);
 });

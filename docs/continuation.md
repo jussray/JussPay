@@ -61,3 +61,23 @@ logs, or the receipt. The script will not advance clocks, make a payment,
 or claim the app checkout or entitlement path ran. Running against prepared
 fixtures proves only the auditor behavior. Use separate receipts for the actual
 checkout, webhook, independent release identity, and signed-in entitlement.
+
+### Shared first-month enrollment policy (sandbox-only)
+
+The optional `PORTFOLIO_FIRST_MONTH_POLICY=sandbox_required` setting tests
+central enforcement for registered JussPay subscription products. Both catalog
+availability and authenticated enrollment reject a missing $1 first-month
+offer instead of falling back to the regular charge. Each app retains its
+own approved recurring price and terms; the policy does not create prices,
+plans, product mappings, Stripe objects, or entitlement overrides. Coupons
+must target one product. Legacy test subscription order creation and checkout
+cannot bypass this gate; previously recorded entitlements and one-time orders
+remain separate. The unset or `off` setting leaves baseline behavior unchanged.
+
+Test-only enrollment cannot run with live keys. No storefront, product
+identity, guest usage quota, or game configuration is changed. Excluded
+retail and unfinished-game lanes are not admitted to this subscription
+registry. Products not yet integrated with JussPay remain unverified. Before
+any live rollout, classify each application, test its public and signed-in
+access limits, bind exactly its approved price and merchant, verify its actual
+sandbox invoices, and separately implement and review the live checkout gate.
