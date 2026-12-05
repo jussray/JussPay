@@ -32,10 +32,17 @@ test('sandbox pins the verified Beauty Co account identity in test mode only', (
   assert.match(runtimeVars, /"JBH_STRIPE_LIVE"\s*:\s*"false"/);
 });
 
-test('sandbox Durable Object migration history preserves deployed v1 and v2 tags', () => {
-  assert.ok(config.includes('{"tag":"v1","new_sqlite_classes":["BillingAccount"]}'));
-  assert.ok(config.includes('{"tag":"v2","new_sqlite_classes":["JbhOrderBook"]}'));
-  assert.ok(!config.includes('{"tag":"v1","new_sqlite_classes":["BillingAccount","JbhOrderBook"]}'));
+test('sandbox reconciles exactly the existing SQLite classes without replaying migrations', () => {
+  const parsed = JSON.parse(config.split('\n').filter(line => !line.trimStart().startsWith('//')).join('\n'));
+  assert.equal(Object.hasOwn(parsed, 'migrations'), false);
+  assert.deepEqual(parsed.exports, {
+    BillingAccount: {type: 'durable-object', storage: 'sqlite'},
+    JbhOrderBook: {type: 'durable-object', storage: 'sqlite'},
+  });
+  assert.deepEqual(parsed.durable_objects.bindings, [
+    {name: 'BILLING', class_name: 'BillingAccount'},
+    {name: 'JBH_ORDERS', class_name: 'JbhOrderBook'},
+  ]);
 });
 
 test('preview Durable Objects are bound to isolated sandbox namespaces', () => {
