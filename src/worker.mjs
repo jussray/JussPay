@@ -183,8 +183,71 @@ async function siteBillingRequest(request,env,product,operation){
   if(!response.ok)return response;
   return json({...await response.json(),subject:input.subject,product});
 }
+// Dedicated read-only product bridge. This is a trusted server-to-server
+// assertion, not a browser login, checkout, or substitute for issuer verification.
+async function fcrEntitlementReadback(request,env){
+  if(request.method!=='POST')fail(405,'method_not_allowed');
+  if(new URL(request.url).search)fail(400,'invalid_request');
+  const key=env.FCR_ENTITLEMENT_BRIDGE_KEY;
+  const provided=request.headers.get('authorization')?.match(/^Bearer ([A-Za-z0-9_-]{43,128})$/)?.[1];
+  const issuer=env.FCR_ENTITLEMENT_ISSUER;
+  const entitlement=env.FCR_ENTITLEMENT_CODE;
+  if(env.FCR_ENTITLEMENT_BRIDGE_ENABLED!=='true'||env.STRIPE_LIVE!=='true'||
+     typeof key!=='string'||! /^[A-Za-z0-9_-]{43,128}$/.test(key)||
+     typeof issuer!=='string'||! /^https:\/\/[a-z0-9-]+\.supabase\.co\/auth\/v1$/.test(issuer)||
+     typeof entitlement!=='string'||! /^fcr\.[a-z0-9_.-]{1,95}$/.test(entitlement)||!env.BILLING)fail(503,'membership_unavailable');
+  if(!provided)fail(401,'authentication_required');
+  const encoder=new TextEncoder();
+  const [a,b]=await Promise.all([key,provided].map(value=>crypto.subtle.digest('SHA-256',encoder.encode(value))));
+  const first=new Uint8Array(a),second=new Uint8Array(b);let difference=0;
+  for(let i=0;i<first.length;i++)difference|=first[i]^second[i];
+  if(difference)fail(401,'authentication_required');
+  let input;try{input=JSON.parse(await boundedText(request,1024));}catch(e){if(e.status)throw e;fail(400,'invalid_request');}
+  if(!input||typeof input!=='object'||Array.isArray(input)||Object.keys(input).length!==2||
+     input.issuer!==issuer||typeof input.userId!=='string'||
+     ! /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(input.userId))fail(400,'invalid_identity');
+  try{
+    const response=await routeUser(env,issuer+'#'+input.userId,'/entitlements',{});
+    if(!response.ok)fail(503,'membership_unavailable');
+    const payload=await response.json();
+    if(!Array.isArray(payload?.entitlements))fail(503,'membership_unavailable');
+    const now=Math.floor(Date.now()/1000);
+    const valid=payload.entitlements.filter(row=>row?.product==='fcr'&&Array.isArray(row.entitlements)&&
+      row.entitlements.includes(entitlement)&&Number.isSafeInteger(row.until)&&row.until>now);
+    const paidThrough=valid.reduce((max,row)=>Math.max(max,row.until),0);
+    return json({issuer,userId:input.userId,product:'fcr',entitlement,mode:'live',
+      status:paidThrough?'active':'inactive',...(paidThrough?{paidThrough}:{})});
+  }catch{fail(503,'membership_unavailable');}
+}
+// Visitor-token readback: independent identity verification, no trusted caller ID.
+async function thinkTankEntitlementReadback(request,env){
+  if(request.method!=='GET')fail(405,'method_not_allowed');
+  if(new URL(request.url).search)fail(400,'invalid_request');
+  const issuer=env.THINK_TANK_ENTITLEMENT_ISSUER;
+  const entitlement=env.THINK_TANK_ENTITLEMENT_CODE;
+  if(env.THINK_TANK_ENTITLEMENT_ENABLED!=='true'||env.STRIPE_LIVE!=='true'||
+     typeof issuer!=='string'||! /^https:\/\/[a-z0-9-]+\.supabase\.co\/auth\/v1$/.test(issuer)||
+     typeof entitlement!=='string'||! /^thinktank\.[a-z0-9_.-]{1,90}$/.test(entitlement)||!env.AUTH||!env.BILLING)fail(503,'membership_unavailable');
+  const subject=await identity(request,env);
+  const userId=subject.startsWith(issuer+'#')?subject.slice(issuer.length+1):'';
+  if(! /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(userId))fail(403,'invalid_identity');
+  try{
+    const response=await routeUser(env,subject,'/entitlements',{});
+    if(!response.ok)fail(503,'membership_unavailable');
+    const payload=await response.json();
+    if(!Array.isArray(payload?.entitlements))fail(503,'membership_unavailable');
+    const now=Math.floor(Date.now()/1000);
+    const paidThrough=payload.entitlements.filter(row=>row?.product==='thinktank'&&Array.isArray(row.entitlements)&&
+      row.entitlements.includes(entitlement)&&Number.isSafeInteger(row.until)&&row.until>now)
+      .reduce((max,row)=>Math.max(max,row.until),0);
+    return json({subject,product:'thinktank',entitlement,mode:'live',
+      status:paidThrough?'active':'inactive',...(paidThrough?{paidThrough}:{})});
+  }catch{fail(503,'membership_unavailable');}
+}
 export default {async fetch(request,env){try{
   const url=new URL(request.url);
+  if(url.pathname==='/entitlements/thinktank')return await thinkTankEntitlementReadback(request,env);
+  if(url.pathname==='/entitlements/fcr')return await fcrEntitlementReadback(request,env);
   const siteBilling=url.pathname.match(/^\/v1\/(promptos|chief)\/(membership|offer|checkout)$/);
   if(siteBilling)return await siteBillingRequest(request,env,siteBilling[1],siteBilling[2]);
   // Site bridge is deliberately sandbox-only, including when bound to the wrong worker.
