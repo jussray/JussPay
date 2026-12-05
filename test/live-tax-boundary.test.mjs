@@ -5,11 +5,12 @@ import {combinedEnv, WEBHOOK_SECRET} from './harness.mjs';
 
 const origin='https://billing.example';
 const plan={approved:true,priceId:'price_fixture',unitAmount:1000,currency:'usd',
-  interval:'month',termsUrl:'https://merchant.example/terms',entitlements:['chief:fixture']};
+  interval:'month',termsUrl:'https://merchant.example/terms',entitlements:['chief:fixture'],
+  intro:{approved:true,firstInvoiceAmountMinor:100,couponId:'coupon_first',renewalConsentRequired:true,tax:{behavior:'inclusive',productCode:'txcd_10105001'}}};
 
 function fixture(tax,accountStatus={}){
   const {env,state,billing}=combinedEnv({subject:'fixture-buyer'});
-  Object.assign(env,{STRIPE_LIVE:'true',STRIPE_SECRET_KEY:'rk_live_fixture_not_a_credential',
+  Object.assign(env,{STRIPE_LIVE:'true',STRIPE_SECRET_KEY:'rk_live_fixture_not_a_credential',LIVE_INTRODUCTORY_OFFERS_ENABLED:'true',
     APPROVED_PLANS:JSON.stringify({chief:plan})});
   const config=stripeConfiguration(env), calls=[], namespaces=[];
   env.BILLING.idFromName=id=>{namespaces.push(id);return id;};
@@ -26,20 +27,21 @@ function fixture(tax,accountStatus={}){
     if(path==='/v1/tax/settings')return tax instanceof Response?tax:Response.json(tax);
     if(path==='/v1/customers')return Response.json({id:'cus_fixture'});
     if(path==='/v1/customers/cus_fixture')return Response.json({id:'cus_fixture',livemode:true,metadata:{jusspay_subject:'fixture-buyer'}});
-    if(path==='/v1/prices/price_fixture')return Response.json({active:true,livemode:true,unit_amount:1000,currency:'usd',
-      recurring:{interval:'month',interval_count:1,usage_type:'licensed'},product:{id:config.products.chief,active:true,livemode:true}});
+    if(path==='/v1/prices/price_fixture')return Response.json({active:true,livemode:true,unit_amount:1000,currency:'usd',tax_behavior:'inclusive',
+      recurring:{interval:'month',interval_count:1,usage_type:'licensed'},product:{id:config.products.chief,active:true,livemode:true,tax_code:'txcd_10105001'}});
+    if(path==='/v1/coupons/coupon_first')return Response.json({id:'coupon_first',valid:true,livemode:true,duration:'once',currency:'usd',amount_off:900,applies_to:{products:[config.products.chief]}});
     if(path==='/v1/checkout/sessions'){
       assert.equal(init.body.get('automatic_tax[enabled]'),'true');
       assert.equal(init.body.get('billing_address_collection'),'required');
       assert.equal(init.body.get('line_items[0][price]'),plan.priceId);
-      return Response.json({id:'cs_fixture',url:'https://checkout.stripe.com/c/fixture',
+      return Response.json({id:'cs_fixture',url:'https://checkout.stripe.com/c/fixture',mode:'subscription',livemode:true,amount_total:100,
         automatic_tax:{enabled:true,status:'requires_location_inputs'},billing_address_collection:'required'});
     }
     assert.fail('unexpected Stripe path: '+path);
   };
   return {env,state,billing,calls,namespaces,checkout:(token='fixture-token')=>worker.fetch(new Request(origin+'/checkout',{
     method:'POST',headers:{authorization:'Bearer '+token,'content-type':'application/json'},
-    body:JSON.stringify({product:'chief',subject:'ignore-caller-supplied-identity'})
+    body:JSON.stringify({product:'chief',subject:'ignore-caller-supplied-identity',introConsent:{acceptsTerms:true,acceptsAutomaticRenewal:true,firstInvoiceAmountMinor:100,renewalAmountMinor:1000,interval:'month',termsUrl:plan.termsUrl}})
   }),env)};
 }
 
@@ -75,7 +77,7 @@ test('verified live merchant and active tax produce a hosted checkout without gr
   assert.equal(r.status,200);
   assert.equal((await r.json()).url,'https://checkout.stripe.com/c/fixture');
   assert.deepEqual(f.calls,[['GET','/v1/account'],['GET','/v1/tax/settings'],['POST','/v1/customers'],
-    ['GET','/v1/prices/price_fixture'],['POST','/v1/checkout/sessions']]);
+    ['GET','/v1/prices/price_fixture'],['GET','/v1/coupons/coupon_first'],['POST','/v1/checkout/sessions']]);
   assert.deepEqual(await f.billing.readEntitlements(),[]);
 });
 

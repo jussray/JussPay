@@ -36,6 +36,10 @@ This document is a review and implementation gate, not evidence that JussPay pro
 - Do not fabricate a replacement Worker, test suite, credentials, or passing receipts if source recovery fails.
 
 ## Required payment invariants
+
+New live subscriptions through the core require an approved monthly USD plan with exactly $1 charged for the first invoice, including tax. The provider-owned coupon must apply once to the selected product. Checkout presents the approved monthly renewal amount and requires consent. The first paid invoice establishes entitlement and records redemption together. Ordinary renewals use that receipt. Checkout in test mode and live mode use separate controls and storage.
+
+PromptOS Sites can request an offer, checkout, and membership at `/v1/promptos/offer`, `/v1/promptos/checkout`, and `/v1/promptos/membership`. The JussPay Worker needs the route, a dedicated `PROMPTOS_SITE_BILLING_KEY` matched by the Sites `PROMPTOS_ENTITLEMENTS_KEY`, and the approved `PROMPTOS_SITE_BILLING_ORIGIN`. Sites `PROMPTOS_ENTITLEMENTS_ORIGIN` must point to that Worker. The bridge uses distinct Sites subjects. Existing billing accounts need an independently verified linking process before migration. `PROMPTOS_SITE_BILLING_ENABLED` and `LIVE_INTRODUCTORY_OFFERS_ENABLED` default off pending provider and release verification.
 1. Checkout creation must use a server-owned product/price catalog. Never trust client-supplied amount, currency, price, account, or merchant.
 2. Verify Stripe webhook signatures using the exact raw request body and a secret stored outside the repository.
 3. Fulfill only a paid, verified session, including asynchronous payment success. Never fulfill from the redirect/success page.
