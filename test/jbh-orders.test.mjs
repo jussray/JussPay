@@ -93,7 +93,7 @@ test('health requires a matching storefront secret and never opens a payment ses
   assert.equal(h.calls.length,0);
   const ready=await worker.fetch(get('/jbh/health',sf),h.env);
   assert.equal(ready.status,200);
-  assert.deepEqual(await ready.json(),{ready:true,mode:'sandbox',chargesEnabled:true});
+  assert.deepEqual(await ready.json(),{ready:true,mode:'sandbox',chargesEnabled:true,unitAmounts:Object.fromEntries(Object.entries(CATALOG).map(([sku,p])=>[sku,p.unitAmount]))});
   assert.equal(h.calls.some(c=>c.path==='checkout/sessions'),false);
   const invalidMethod=await worker.fetch(post('/jbh/health',{},sf),h.env);
   assert.equal(invalidMethod.status,405);
@@ -113,7 +113,7 @@ test('health refuses live checkout without approval and the exact Beauty Co acco
   h.env.JBH_FOUNDER_LIVE_APPROVAL='approved-v1';
   const ready=await worker.fetch(get('/jbh/health',sf),h.env);
   assert.equal(ready.status,200);
-  assert.deepEqual(await ready.json(),{ready:true,mode:'live',chargesEnabled:true});
+  assert.deepEqual(await ready.json(),{ready:true,mode:'live',chargesEnabled:true,unitAmounts:{'BRAZ-SEW-BW-10-12-14':18900}});
   h.env.__accountId='acct_wrong';
   const wrong=await worker.fetch(get('/jbh/health',sf),h.env);
   assert.equal(wrong.status,503);
@@ -169,6 +169,19 @@ test('prices, totals and shipping come only from the server catalog',()=>{
   for(const items of [[],[{sku:'JBH-BS-14',quantity:0}],[{sku:'JBH-BS-14',quantity:11}],[{sku:'JBH-BS-14',quantity:6},{sku:'JBH-BS-14',quantity:6}],[{sku:'JBH-BS-14',quantity:1.5}]])
     assert.throws(()=>priceOrder(env,{items}),{message:'invalid_items'});
   assert.throws(()=>priceOrder(env,{items:[{sku:'NOT-LISTED',quantity:1}]}),{message:'sku_not_available'});
+});
+
+test('storefront price agreement rejects drift before contacting Stripe',async()=>{
+  const h=jbhEnv();
+  const mismatch={items:[{sku:'JBH-BS-14',quantity:1}],expectedUnitAmounts:{'JBH-BS-14':7499}};
+  const blocked=await worker.fetch(post('/jbh/checkout',mismatch,{...sf,'x-jbh-checkout-mode':'sandbox'}),h.env);
+  assert.equal(blocked.status,409);
+  assert.equal((await blocked.json()).error,'jbh_storefront_price_mismatch');
+  assert.equal(h.calls.some(c=>c.path==='checkout/sessions'),false);
+  const approved={items:[{sku:'JBH-BS-14',quantity:1}],expectedUnitAmounts:{'JBH-BS-14':7500}};
+  const allowed=await worker.fetch(post('/jbh/checkout',approved,{...sf,'x-jbh-checkout-mode':'sandbox'}),h.env);
+  assert.equal(allowed.status,200);
+  assert.equal(h.calls.some(c=>c.path==='checkout/sessions'),true);
 });
 
 test('an unapproved or malformed catalog entry fails closed',()=>{
@@ -696,7 +709,7 @@ test('live readiness confirms the Beauty Co account without creating a Checkout 
   const h=liveEnv({JBH_CATALOG:JSON.stringify({[sku]:CATALOG[sku]})});
   const r=await worker.fetch(get('/jbh/health',sf),h.env);
   assert.equal(r.status,200);
-  assert.deepEqual(await r.json(),{ready:true,mode:'live',chargesEnabled:true});
+  assert.deepEqual(await r.json(),{ready:true,mode:'live',chargesEnabled:true,unitAmounts:{'BRAZ-SEW-BW-10-12-14':18900}});
   assert.deepEqual(h.calls.map(c=>c.path),['account']);
 });
 
