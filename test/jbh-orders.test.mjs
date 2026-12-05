@@ -709,7 +709,7 @@ test('live readiness confirms the Beauty Co account without creating a Checkout 
   const h=liveEnv({JBH_CATALOG:JSON.stringify({[sku]:CATALOG[sku]})});
   const r=await worker.fetch(get('/jbh/health',sf),h.env);
   assert.equal(r.status,200);
-  assert.deepEqual(await r.json(),{ready:true,mode:'live',chargesEnabled:true});
+  assert.deepEqual(await r.json(),{ready:true,mode:'live',chargesEnabled:true,unitAmounts:{'BRAZ-SEW-BW-10-12-14':18900}});
   assert.deepEqual(h.calls.map(c=>c.path),['account']);
 });
 
