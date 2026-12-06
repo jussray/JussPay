@@ -68,6 +68,8 @@ export function plans(env){
   if(!exactSandbox(env))delete values[EXACT_MATCH];
   for(const [product,p] of Object.entries(values)){
     if(!Object.hasOwn(PRODUCTS,product) || merchantRoute(product)?.lane!=='core' || p.approved!==true || !/^price_[a-zA-Z0-9]+$/.test(p.priceId || '') || !Array.isArray(p.entitlements) || !p.entitlements.length || p.entitlements.some(x=>typeof x!=='string'||!x.length||x.length>100) || !Number.isSafeInteger(p.unitAmount) || p.unitAmount<1 || !/^[a-z]{3}$/.test(p.currency || '') || !['month','year'].includes(p.interval) || typeof p.termsUrl!=='string' || !p.termsUrl.startsWith('https://')) fail(503,'unapproved_catalog');
+    const protectPlan=Object.hasOwn(PROTECT_LIVE_PLANS,product)?PROTECT_LIVE_PLANS[product]:null;
+    if(protectPlan&&(p.unitAmount!==protectPlan.unitAmount||p.currency!==protectPlan.currency||p.interval!==protectPlan.interval))fail(503,'invalid_protect_subscription');
     if(product===EXACT_MATCH&&(p.unitAmount!==1900||p.currency!=='usd'||p.interval!=='month'||
        p.entitlements.length!==1||p.entitlements[0]!==EXACT_MATCH_ENTITLEMENT||
        !p.intro?.tax))fail(503,'invalid_exact_match_subscription');
