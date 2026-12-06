@@ -1120,3 +1120,23 @@ test('live authority is bound to a fresh nonce on every check',async()=>{
   assert.equal(new Set(probes.map(p=>p.nonce)).size,probes.length);
   assert.ok(probes.every(p=>p.coreReleaseSha===h.env.RELEASE_SHA));
 });
+
+test('checkout health and owner preflight reject invalid tax setup before any provider call',async()=>{
+ const sku='BRAZ-SEW-BW-10-12-14';
+ const withTax=Object.fromEntries(Object.entries(CATALOG).filter(([id])=>id===sku).map(([id,p])=>[id,{...p,taxCode:'txcd_12345678'}]));
+ for(const overrides of [
+  {JBH_SHIPPING:JSON.stringify({standard:800,express:1500,freeStandardOver:7000})},
+  {JBH_CATALOG:JSON.stringify({[sku]:{...withTax[sku],taxCode:null}})},
+  {JBH_AUTOMATIC_TAX_ENABLED:'misconfigured'}
+ ]){
+  const h=liveEnv({JBH_AUTOMATIC_TAX_ENABLED:'true',JBH_CATALOG:JSON.stringify(withTax),
+   JBH_SHIPPING:JSON.stringify({standard:800,express:1500,freeStandardOver:7000,taxCode:'txcd_12345678'}),...overrides});
+  const health=await worker.fetch(get('/jbh/health',sf),h.env);
+  assert.equal(health.status,503);
+  assert.equal((await health.json()).error,'jbh_tax_configuration_invalid');
+  const preflight=await worker.fetch(get('/jbh/preflight',{'x-jbh-owner-key':OWNER_KEY}),h.env);
+  assert.equal(preflight.status,503);
+  assert.ok((await preflight.json()).blockers.includes('checkout_pricing_or_tax_invalid'));
+  assert.equal(h.calls.length,0);
+ }
+});
