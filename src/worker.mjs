@@ -88,6 +88,11 @@ export function catalogOfferAvailable(product,plan,env){
   if(!plan.intro)return product!=='promptos'&&!requiresIntro(env);
   return Boolean(plan.intro.tax&&introEnabled(env));
 }
+// The account-facing sandbox must never advertise a regular-price signup.
+// Direct sandbox billing tests remain available only outside the site bridge.
+export function siteSandboxOfferAvailable(product,plan,env){
+  return Boolean(plan?.intro)&&catalogOfferAvailable(product,plan,env);
+}
 function ready(env,webhook=false){stripeConfiguration(env);if(!env.STRIPE_SECRET_KEY || !env.STRIPE_WEBHOOK_SECRET || !env.STRIPE_API_VERSION || !env.BILLING || !['true','false'].includes(env.STRIPE_LIVE))fail(503,'billing_not_configured');if(!webhook&&(!env.AUTH || !env.APP_ORIGIN || !env.APP_ORIGIN.startsWith('https://') || new URL(env.APP_ORIGIN).origin!==env.APP_ORIGIN)) fail(503,'billing_not_configured');}
 function validAutomaticTax(session){
   return session.automatic_tax?.enabled===true && session.billing_address_collection==='required' && session.automatic_tax.status!=='failed';
@@ -246,12 +251,13 @@ async function thinkTankEntitlementReadback(request,env){
 }
 export default {async fetch(request,env){try{
   const url=new URL(request.url);
+  const siteSandboxRoute=url.pathname.startsWith('/site-sandbox/');
   if(url.pathname==='/entitlements/thinktank')return await thinkTankEntitlementReadback(request,env);
   if(url.pathname==='/entitlements/fcr')return await fcrEntitlementReadback(request,env);
   const siteBilling=url.pathname.match(/^\/v1\/(promptos|chief)\/(membership|offer|checkout)$/);
   if(siteBilling)return await siteBillingRequest(request,env,siteBilling[1],siteBilling[2]);
   // Site bridge is deliberately sandbox-only, including when bound to the wrong worker.
-  if(url.pathname.startsWith('/site-sandbox/')){
+  if(siteSandboxRoute){
     if(env.STRIPE_LIVE!=='false'||! /^(?:sk|rk)_test_/.test(env.STRIPE_SECRET_KEY||''))return json({error:'sandbox_only'},503);
     const target=url.pathname.slice('/site-sandbox'.length);
     if(!['/catalog','/entitlements','/checkout','/portal'].includes(target)||url.search)return json({error:'not_found'},404);
@@ -273,7 +279,7 @@ export default {async fetch(request,env){try{
   if(url.pathname==='/catalog' && request.method==='GET'){
     const catalog=plans(env);let operational=true;try{ready(env);if(env.APPROVED_REFUND_POLICY!=='account_hold')fail(503,'refund_policy_not_approved');}catch{operational=false;}return json(Object.entries(PRODUCTS).filter(([id])=>id!==EXACT_MATCH||Object.hasOwn(catalog,id)).map(([id,name])=>({
       id,name,
-      purchaseStatus:operational&&env.PAYMENTS_ENABLED==='true'&&catalogOfferAvailable(id,catalog[id],env)
+      purchaseStatus:operational&&env.PAYMENTS_ENABLED==='true'&&(siteSandboxRoute?siteSandboxOfferAvailable(id,catalog[id],env):catalogOfferAvailable(id,catalog[id],env))
         ?'requires_provider_validation':'unavailable',
       providerAvailabilityVerified:false,offerConfigured:Boolean(catalog[id]),
       ...(catalog[id]?{unitAmount:catalog[id].unitAmount,currency:catalog[id].currency,
@@ -340,6 +346,13 @@ export default {async fetch(request,env){try{
   // No ambient cookies, no CORS: app servers call this with a visitor-scoped token.
   const subject=await identity(request,env);
   let input={};if(request.method==='POST'){const text=await boundedText(request,4096);try{input=JSON.parse(text);if(!input || Array.isArray(input) || typeof input!=='object')fail(400,'invalid_json');}catch{fail(400,'invalid_json');}}
+  if(siteSandboxRoute&&url.pathname==='/checkout'){
+    const catalog=plans(env);
+    if(typeof input.product!=='string'||!Object.hasOwn(catalog,input.product))
+      return json({error:'product_not_available'},409);
+    if(!siteSandboxOfferAvailable(input.product,catalog[input.product],env))
+      return json({error:'introductory_offer_required'},503);
+  }
   return routeUser(env,subject,url.pathname,{product:input.product,introConsent:input.introConsent});
 }catch(e){return json({error:e.status?e.message:'internal_error'},e.status||500);}}};
 
