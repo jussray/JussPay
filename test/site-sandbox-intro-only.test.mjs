@@ -50,3 +50,28 @@ test('site sandbox rejects missing/disabled introductory tax configuration befor
  assert.equal((await res.json()).error,'introductory_offer_required');
  assert.equal(providerCalls(),0);
 });
+
+test('approved $1 introduction is offered and forwarded to billing without a provider call',async()=>{
+ const {env,providerCalls}=fixture();
+ const intro={approved:true,firstInvoiceAmountMinor:100,couponId:'coupon_once',
+   renewalConsentRequired:true,tax:{behavior:'inclusive',productCode:'txcd_10105001'}};
+ const approved={...plan,intro};
+ env.APPROVED_PLANS=JSON.stringify({chief:approved});
+ env.INTRODUCTORY_OFFERS_ENABLED='true';
+ const forwarded=[];
+ env.BILLING={idFromName:key=>key,get:()=>({fetch:async request=>{
+   forwarded.push({path:new URL(request.url).pathname,body:await request.json()});
+   return Response.json({testOnly:true});
+ }})};
+ assert.equal(siteSandboxOfferAvailable('chief',approved,env),true);
+ const catalog=await worker.fetch(incoming('/site-sandbox/catalog'),env);
+ assert.equal(catalog.status,200);
+ assert.equal((await catalog.json()).find(x=>x.id==='chief').purchaseStatus,'requires_provider_validation');
+ const consent={acceptsTerms:true,acceptsAutomaticRenewal:true,firstInvoiceAmountMinor:100,
+   renewalAmountMinor:2900,interval:'month',termsUrl:plan.termsUrl};
+ const res=await worker.fetch(incoming('/site-sandbox/checkout','POST',{product:'chief',introConsent:consent}),env);
+ assert.equal(res.status,200);
+ assert.equal((await res.json()).testOnly,true);
+ assert.deepEqual(forwarded,[{path:'/checkout',body:{product:'chief',introConsent:consent,subject:'site-user'}}]);
+ assert.equal(providerCalls(),0);
+});
