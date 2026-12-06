@@ -29,3 +29,37 @@ test('MFA assurance is returned only after provider-confirmed token and identity
  assert.equal(rejected.status,401);
  assert.equal((await rejected.json()).assurance,undefined);
 });
+
+test('explicitly enabled app issuers use their own configured provider and keep subjects isolated',async()=>{
+ const calls=[];
+ const env={SUPABASE_URL:'https://unit-test.supabase.co',SUPABASE_API_KEY:'legacy-fixture',
+   CHIEF_SUPABASE_AUTH_ENABLED:'true',CHIEF_SUPABASE_URL:'https://chief-fixture.supabase.co',CHIEF_SUPABASE_API_KEY:'sb_publishable_chieffixture',
+   THINK_TANK_SUPABASE_AUTH_ENABLED:'true',THINK_TANK_SUPABASE_URL:'https://thinktank-fixture.supabase.co',THINK_TANK_SUPABASE_API_KEY:'sb_publishable_thinkfixture',
+   SUPABASE_FETCH:async(url,init)=>{
+     calls.push([url,init.headers.apikey]);assert.equal(init.redirect,'error');
+     return Response.json({id:sub,aud:'authenticated',is_anonymous:false,email_confirmed_at:'2025-01-01T00:00:00Z'});
+   }};
+ for(const [origin,key] of [['https://unit-test.supabase.co','legacy-fixture'],['https://chief-fixture.supabase.co','sb_publishable_chieffixture'],['https://thinktank-fixture.supabase.co','sb_publishable_thinkfixture']]){
+   const issuer=origin+'/auth/v1';
+   const r=await auth.fetch(req({...claim(),iss:issuer}),env);
+   assert.equal(r.status,200);
+   assert.equal((await r.json()).subject,issuer+'#'+sub);
+   assert.deepEqual(calls.at(-1),[origin+'/auth/v1/user',key]);
+ }
+ assert.equal(calls.length,3);
+});
+test('disabled, unconfigured, duplicate and unapproved app issuers cannot forward a credential',async()=>{
+ const base={SUPABASE_URL:'https://unit-test.supabase.co',SUPABASE_API_KEY:'legacy-fixture',
+   CHIEF_SUPABASE_URL:'https://chief-fixture.supabase.co',CHIEF_SUPABASE_API_KEY:'sb_publishable_chieffixture'};
+ for(const [settings,issuer,status] of [
+   [{},'https://chief-fixture.supabase.co/auth/v1',401],
+   [{CHIEF_SUPABASE_AUTH_ENABLED:'true',CHIEF_SUPABASE_API_KEY:''},'https://chief-fixture.supabase.co/auth/v1',503],
+   [{CHIEF_SUPABASE_AUTH_ENABLED:'true',CHIEF_SUPABASE_URL:'https://untrusted.example'},'https://untrusted.example/auth/v1',503],
+   [{CHIEF_SUPABASE_AUTH_ENABLED:'true',CHIEF_SUPABASE_URL:base.SUPABASE_URL},base.SUPABASE_URL+'/auth/v1',503],
+   [{CHIEF_SUPABASE_AUTH_ENABLED:'true'},'https://unknown.supabase.co/auth/v1',401]
+ ]){
+   let calls=0;
+   const r=await auth.fetch(req({...claim(),iss:issuer}),{...base,...settings,SUPABASE_FETCH:async()=>{calls++;throw Error('unexpected provider call');}});
+   assert.equal(r.status,status);assert.equal(calls,0);
+ }
+});
