@@ -380,13 +380,14 @@ export async function handleJbh(request,env){
       // proof of merchant, inventory, or payment readiness.
       await requireOwner(request,env);
       if(request.method!=='GET')return json({error:'method_not_allowed'},405);
-      let catalog=null,shippingConfigured=false,vendorEvidenceContractValid=false;
+      let catalog=null,shippingConfigured=false,checkoutPricingConfigured=false,vendorEvidenceContractValid=false;
       try{
         const parsed=jbhCatalog(env);
         if(Object.keys(parsed).length>0)catalog=parsed;
       }catch{}
       try{jbhShipping(env);shippingConfigured=true;}catch{}
       if(catalog){
+        try{validateCheckoutCatalogPricing(env,catalog);checkoutPricingConfigured=true;}catch{}
         try{
           liveVendorAuthority(env,Object.entries(catalog).map(([sku,p])=>({sku,vendor:p.vendor})));
           vendorEvidenceContractValid=true;
@@ -407,6 +408,7 @@ export async function handleJbh(request,env){
         storefrontOriginConfigured:validOrigin,
         approvedCatalogConfigured:catalog!==null,
         shippingConfigured,
+        checkoutPricingConfigured,
         vendorEvidenceContractValid,
         privateLiveReceiptConfigured:env.JBH_STRIPE_LIVE==='true'&&Boolean(privateReceiptSettings(env)),
       };
