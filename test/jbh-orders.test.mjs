@@ -1120,3 +1120,46 @@ test('live authority is bound to a fresh nonce on every check',async()=>{
   assert.equal(new Set(probes.map(p=>p.nonce)).size,probes.length);
   assert.ok(probes.every(p=>p.coreReleaseSha===h.env.RELEASE_SHA));
 });
+
+const bundlesSku='JBH-FIXTURE-BUNDLES';
+const bundlesAuthority=()=>({
+  enabled:true,mode:'verified-bundles-owner-handoff',skus:[bundlesSku],
+  verifiedAt:Date.now(),evidenceRef:'fixture:bundles:inventory',
+  shippingEvidenceRef:'fixture:bundles:shipping',
+  ownerHandoffVerified:true,ownerReceiptRef:'fixture:bundles:handoff'
+});
+const bundlesFixture=entry=>liveEnv({
+  JBH_CATALOG:JSON.stringify({[bundlesSku]:{approved:true,name:'Synthetic Hair Bundle',unitAmount:7500,currency:'usd',vendor:'dropship-bundles'}}),
+  JBH_VENDOR_SALES_AUTHORITY:JSON.stringify({'dropship-bundles':entry})
+});
+test('verified Dropship Bundles routes a signed paid order to one distinct owner handoff',async()=>{
+  const h=bundlesFixture(bundlesAuthority());
+  const readiness=await worker.fetch(get('/jbh/health',sf),h.env);
+  assert.equal(readiness.status,200);
+  const {orderId,sessionId}=await paidOrder(h,[{sku:bundlesSku,quantity:1}]);
+  const event={...completed('evt_bundles_paid',sessionId),livemode:true};
+  assert.deepEqual(await (await worker.fetch(await signed(event),h.env)).json(),{received:true});
+  assert.deepEqual(await (await worker.fetch(await signed(event),h.env)).json(),{received:true,duplicate:true});
+  const orders=await queue(h);
+  assert.equal(orders.length,1);
+  assert.equal(orders[0].orderId,orderId);
+  assert.deepEqual(Object.keys(orders[0].vendors),['dropship-bundles']);
+  assert.equal(orders[0].vendorPlans[0].handoff,'shopify-hair-fulfillment-owner');
+  assert.equal(orders[0].vendorPlans[0].autoDispatch,false);
+});
+
+test('Dropship Bundles fails before contacting Stripe if shipping, timing, SKU or handoff proof does not match',async()=>{
+ for(const override of [
+  {shippingEvidenceRef:undefined},{shippingEvidenceRef:'fixture:bundles:inventory'},
+  {verifiedAt:Date.now()-8*86400000},
+  {skus:['JBH-FIXTURE-OTHER']},
+  {mode:'verified-owner-handoff'},
+  {ownerReceiptRef:undefined}
+ ]){
+  const h=bundlesFixture({...bundlesAuthority(),...override});
+  const r=await worker.fetch(post('/jbh/checkout',{items:[{sku:bundlesSku,quantity:1}]},{...sf,'x-jbh-checkout-mode':'live'}),h.env);
+  assert.equal(r.status,503);
+  assert.equal(h.calls.length,0);
+  assert.match((await r.json()).error,/^jbh_vendor_(shipping_not_verified|not_verified|handoff_not_verified)$/);
+ }
+});

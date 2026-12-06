@@ -4,6 +4,11 @@
 import {fail} from './worker.mjs';
 
 const ADAPTERS=Object.freeze({
+  'dropship-bundles':Object.freeze({
+    mode:'verified-bundles-owner-handoff',kind:'dropship',
+    handoff:'shopify-hair-fulfillment-owner',
+    requirements:['exact_supplier_sku','fresh_supplier_inventory','verified_shipping_estimate','working_distinct_shopify_handoff','owner_supplier_receipt'],
+  }),
   'dropship-beauty':Object.freeze({
     mode:'verified-owner-handoff',kind:'dropship',
     handoff:'dropship-beauty-shopify-app',
@@ -49,7 +54,7 @@ export function liveVendorAuthority(env,items,now=Date.now()){
   for(const item of items){
     const sku=item?.sku,vendor=item?.vendor;
     if(typeof sku!=='string'||!SKU.test(sku)||typeof vendor!=='string')fail(503,'jbh_vendor_item_invalid');
-    const adapter=ADAPTERS[vendor];
+    const adapter=Object.hasOwn(ADAPTERS,vendor)?ADAPTERS[vendor]:null;
     if(!adapter)fail(503,'jbh_vendor_unsupported');
     const entry=authority[vendor];
     if(!entry||typeof entry!=='object'||Array.isArray(entry)||
@@ -65,6 +70,13 @@ export function liveVendorAuthority(env,items,now=Date.now()){
     if(vendor==='faire'||vendor==='manual-procurement'){
       fail(503,'jbh_local_stock_reservation_required');
     }
+    // A generic vendor listing is not evidence that this exact hair variant ships.
+    // These configuration references are still only reviewed attestations.
+    if(vendor==='dropship-bundles'&&(typeof entry.shippingEvidenceRef!=='string'||
+      !RECEIPT.test(entry.shippingEvidenceRef)||entry.shippingEvidenceRef===entry.evidenceRef||
+      entry.shippingEvidenceRef===entry.ownerReceiptRef)){
+      fail(503,'jbh_vendor_shipping_not_verified');
+    }
     // Dropship Beauty uses a Shopify app, and DSers a configured channel/CSV
     // workflow. No native API is inferred from their brand names.
     if(entry.ownerHandoffVerified!==true||
@@ -79,7 +91,7 @@ export function liveVendorAuthority(env,items,now=Date.now()){
 export function vendorOwnerPlan(vendors){
   if(!vendors||typeof vendors!=='object'||Array.isArray(vendors))return [];
   return Object.entries(vendors).map(([vendor,lines])=>{
-    const adapter=ADAPTERS[vendor];
+    const adapter=Object.hasOwn(ADAPTERS,vendor)?ADAPTERS[vendor]:null;
     const valid=Array.isArray(lines)&&lines.length>0&&lines.every(x=>
       x&&typeof x.sku==='string'&&SKU.test(x.sku)&&Number.isSafeInteger(x.quantity)&&x.quantity>0);
     return {
@@ -89,6 +101,7 @@ export function vendorOwnerPlan(vendors){
       action:!adapter||!valid?'quarantine':'owner_review',
       autoDispatch:false,
       note:vendor==='faire'?'Purchase wholesale inventory to the business, never dropship a customer':
+        vendor==='dropship-bundles'?'Use the verified Dropship Bundles hair handoff after paid-order review':
         vendor==='dropship-beauty'?'Use an actually verified Dropship Beauty app fulfillment handoff':
         vendor==='dsers'?'Use a verified DSers channel or supported CSV, not an assumed API':
         'Verify supplier, paid order, inventory and terms before fulfillment',
