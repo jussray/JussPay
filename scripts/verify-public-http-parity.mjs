@@ -3,6 +3,7 @@ import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {FULL_SCENE_CSS} from '../site/scenery-fit.mjs';
 
 const PRODUCTION='https://jusspay.jussco.company';
 const cases=[
@@ -20,6 +21,14 @@ function safePreview(url){
   }catch{return null;}
 }
 const digest=x=>createHash('sha256').update(x,'utf8').digest('hex');
+// Only the precise presentation-only CSS insertion is permitted to differ in preview.
+// Other markup changes, missing fit CSS and duplicates all block promotion.
+const reviewedStyle='<style id="full-scene-viewport-fit">'+FULL_SCENE_CSS+'</style>';
+function stripReviewedStyle(html){
+  if(!html.includes(reviewedStyle))return null;
+  const without=html.replace(reviewedStyle,'');
+  return without.includes('id="full-scene-viewport-fit"')?null:without;
+}
 
 export async function verifyPublicHttpParity({previewUrl,sha256,fetchImpl=fetch}={}){
   const preview=safePreview(previewUrl);
@@ -39,7 +48,9 @@ export async function verifyPublicHttpParity({previewUrl,sha256,fetchImpl=fetch}
         if(c.path==='/'&&(cache!=='no-store'||r.headers.get('x-content-type-options')!=='nosniff'||!r.headers.get('content-type')?.startsWith('text/html')))
           return{ok:false,reason:'response_headers_mismatch'};
         if(c.path==='/'&&c.method==='GET'){
-          if(digest(await r.text())!==sha256)return{ok:false,reason:'html_digest_mismatch'};
+          const html=await r.text();
+          const normalized=origin===preview?stripReviewedStyle(html):html;
+          if(!normalized||digest(normalized)!==sha256)return{ok:false,reason:'html_digest_mismatch'};
         }
         if(c.error){
           const data=await r.json();
