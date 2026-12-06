@@ -2,8 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {verifyPublicHttpParity} from '../scripts/verify-public-http-parity.mjs';
+import {FULL_SCENE_CSS} from '../site/scenery-fit.mjs';
 
-const html='<!DOCTYPE html><html><body>JussPay immersive</body></html>';
+const html='<!DOCTYPE html><html><head></head><body>JussPay immersive</body></html>';
+const sceneryStyle=`<style id="full-scene-viewport-fit">${FULL_SCENE_CSS}</style>`;
 const sha256=createHash('sha256').update(html).digest('hex');
 const prod='https://jusspay.jussco.company';
 const preview='https://jusspay-public-qa.workers.dev';
@@ -11,7 +13,7 @@ function mockFetch({mutate,seen=[]}={}){
   return async (uri,options={})=>{
     const u=new URL(uri),method=options.method||'GET';seen.push({hostname:u.hostname,path:u.pathname,method,redirect:options.redirect});
     let status=200,body='';
-    if(u.pathname==='/')body=method==='HEAD'?'':html;
+    if(u.pathname==='/')body=method==='HEAD'?'':u.origin===prod?html:html.replace('</head>',sceneryStyle+'</head>');
     else if(u.pathname==='/account/session'&&method==='GET'){status=401;body=JSON.stringify({error:'authentication_required'});}
     else if(u.pathname==='/account/session'&&method==='POST'){status=405;body=JSON.stringify({error:'method_not_allowed'});}
     else {status=404;body='Not Found';}
@@ -28,7 +30,7 @@ test('requires a separate valid HTTPS preview URL without probing any endpoint',
   }
   assert.equal(calls,0);
 });
-test('matches exact immutable HTML and anonymous response contract in both environments',async()=>{
+test('matches immutable production HTML and only the approved scenery CSS delta in preview',async()=>{
   const seen=[];
   const r=await verifyPublicHttpParity({previewUrl:preview,sha256,fetchImpl:mockFetch({seen})});
   assert.deepEqual(r,{ok:true,reason:null});
@@ -48,4 +50,14 @@ test('fails closed when preview content, account authorization or cache behavior
 test('provider failures and invalid manifest digests never grant deploy authorization',async()=>{
   assert.equal((await verifyPublicHttpParity({previewUrl:preview,sha256:'bad',fetchImpl:mockFetch()})).ok,false);
   assert.equal((await verifyPublicHttpParity({previewUrl:preview,sha256,fetchImpl:async()=>{throw Error('network unavailable')}})).ok,false);
+});
+test('denies preview without exact reviewed scenery CSS, with duplicates, or with other HTML changes',async()=>{
+  const previewHost='jusspay-public-qa.workers.dev';
+  const cases=[
+    row=>row.host===previewHost&&row.path==='/'&&row.method==='GET'?{...row,body:html}:row,
+    row=>row.host===previewHost&&row.path==='/'&&row.method==='GET'?{...row,body:row.body.replace(sceneryStyle,sceneryStyle+sceneryStyle)}:row,
+    row=>row.host===previewHost&&row.path==='/'&&row.method==='GET'?{...row,body:row.body.replace('background-size: contain','background-size: cover')}:row,
+    row=>row.host===previewHost&&row.path==='/'&&row.method==='GET'?{...row,body:row.body+'<script>alert(1)</script>'}:row,
+  ];
+  for(const mutate of cases)assert.deepEqual(await verifyPublicHttpParity({previewUrl:preview,sha256,fetchImpl:mockFetch({mutate})}),{ok:false,reason:'html_digest_mismatch'});
 });
