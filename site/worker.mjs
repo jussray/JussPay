@@ -1,4 +1,5 @@
 import {handleBilling,publicAuthConfig,accessMode,accessAuthorization} from './billing.mjs';
+import {FULL_SCENE_CSS} from './scenery-fit.mjs';
 // JussPay public presentation only. Never proxy checkout or private APIs.
 const HEADERS = Object.freeze({
   'x-content-type-options': 'nosniff',
@@ -64,7 +65,15 @@ export default {
       status: asset.status,
       headers
     });
-    if(enabled&&request.method==='GET'&&response.ok&&typeof HTMLRewriter!=='undefined')return new HTMLRewriter().on('body',{element(el){el.append('<a href="/account" style="position:fixed;z-index:9999;bottom:16px;right:16px;padding:12px 18px;background:#102b26;color:#ffe5a2;border:1px solid #c6a15b;border-radius:24px;font:600 14px system-ui;text-decoration:none">Account &amp; billing (sandbox)</a>',{html:true});}}).transform(response);
+    if(request.method==='GET'&&response.ok&&typeof HTMLRewriter!=='undefined'){
+      const writer=new HTMLRewriter().on('head',{element(el){
+        el.append('<style id="full-scene-viewport-fit">'+FULL_SCENE_CSS+'</style>',{html:true});
+      }});
+      if(enabled)writer.on('body',{element(el){
+        el.append('<a href="/account" style="position:fixed;z-index:9999;bottom:16px;right:16px;padding:12px 18px;background:#102b26;color:#ffe5a2;border:1px solid #c6a15b;border-radius:24px;font:600 14px system-ui;text-decoration:none">Account &amp; billing (sandbox)</a>',{html:true});
+      }});
+      return writer.transform(response);
+    }
     return response;
   }
 };
