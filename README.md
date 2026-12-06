@@ -1,5 +1,16 @@
 # JussPay
 
+## Public attribution, licensing and billing
+
+**Public founder attribution:** Juss Rayy · Juss & Co. See the [company website](https://jussco.company) for public business information and licensing inquiries. Do not publish private founder or customer information, credentials, account verification documents, payment details or internal access material.
+
+**Licensing:** The [LICENSE](LICENSE) is a first-party proprietary rights notice for material owned by Juss & Co. Existing grants and third-party licenses remain effective; public source visibility is not an additional grant.
+
+**Payments and access:** JussPay is the billing infrastructure, not a general-purpose merchant of record or a grant of access to other products. Eligible new app subscriptions require an approved $1 USD first month followed by the product's approved recurring price, explicit renewal consent and provider-verified payment. Separate retail and merchant lanes remain separate. Public demos, candidate CI and checkout redirects do not prove payment, settlement, receipt persistence or fulfillment.
+
+**Presentation:** The full-scene candidate preserves the original artwork and its aspect ratio. Production parity and rendered-browser verification remain separate release gates.
+
+
 Cloudflare Worker billing foundation for Juss&Co. **Infrastructure deployed; new payment activation remains disabled.** This repository implements payment orchestration and access records, not the applications themselves. Product attribution, approved offers, provider readiness, and verified fulfillment are separate release gates.
 
 ## Merchant boundaries
@@ -74,7 +85,7 @@ Remaining release evidence: actual storefront-to-Worker checkout and authenticat
 
 ## Local verification
 
-`npm test` runs the full combined suite (76 tests): deterministic signature, trust-boundary, access, replay, refund, and revocation tests for the billing core; the harvested order/subscription lifecycle suite; and the isolated `monetization/` module suite. `npm run check` checks JavaScript syntax across all of it. No dependencies are required. Pinned GitHub CI runs the same two commands without a dependency install or deployment. These checks do not substitute for real Cloudflare Durable Object transaction/concurrency tests, Stripe test-mode events or browser checkout.
+`npm test` runs the full combined suite: deterministic signature, trust-boundary, access, replay, refund, and revocation tests for the billing core; the harvested order/subscription lifecycle suite; and the isolated `monetization/` module suite. `npm run check` checks JavaScript syntax across all of it. No dependencies are required. Pinned GitHub CI runs the same two commands without a dependency install or deployment. These checks do not substitute for real Cloudflare Durable Object transaction/concurrency tests, Stripe test-mode events or browser checkout.
 
 ## Combined core
 
