@@ -8,7 +8,7 @@ const plan={approved:true,priceId:'price_chief_test',unitAmount:2900,currency:'u
 function fixture(){
  const h=combinedEnv({subject:'site-user'});
  const mappings=JSON.parse(h.env.TEST_STRIPE_CONFIG);
- mappings.products.chief='prod_chief_sandbox_test';
+ mappings.products.chief='prod_chiefSandbox01';
  h.env.TEST_STRIPE_CONFIG=JSON.stringify(mappings);
  h.env.APPROVED_PLANS=JSON.stringify({chief:plan});
  h.env.INTRODUCTORY_OFFERS_ENABLED='false';
