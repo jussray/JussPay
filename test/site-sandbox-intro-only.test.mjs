@@ -90,3 +90,20 @@ test('sandbox catalog still denies an approved $1 offer without a Stripe product
  assert.equal((await response.json()).find(x=>x.id==='chief').purchaseStatus,'unavailable');
  assert.equal(providerCalls(),0);
 });
+
+test('site checkout rejects a missing provider mapping before touching the billing ledger',async()=>{
+ const {env,providerCalls}=fixture();
+ const mappings=JSON.parse(env.TEST_STRIPE_CONFIG);
+ delete mappings.products.chief;
+ env.TEST_STRIPE_CONFIG=JSON.stringify(mappings);
+ env.APPROVED_PLANS=JSON.stringify({chief:{...plan,intro:{approved:true,firstInvoiceAmountMinor:100,couponId:'coupon_once',
+   renewalConsentRequired:true,tax:{behavior:'inclusive',productCode:'txcd_10105001'}}}});
+ env.INTRODUCTORY_OFFERS_ENABLED='true';
+ let ledgerCalls=0;
+ env.BILLING={idFromName:key=>key,get:()=>{ledgerCalls++;return {fetch:async()=>Response.json({unexpected:true})};}};
+ const response=await worker.fetch(incoming('/site-sandbox/checkout','POST',{product:'chief'}),env);
+ assert.equal(response.status,503);
+ assert.equal((await response.json()).error,'product_mapping_required');
+ assert.equal(ledgerCalls,0);
+ assert.equal(providerCalls(),0);
+});
