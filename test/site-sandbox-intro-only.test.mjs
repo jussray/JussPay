@@ -76,3 +76,17 @@ test('approved $1 introduction is offered and forwarded to billing without a pro
  assert.deepEqual(forwarded,[{path:'/checkout',body:{product:'chief',introConsent:consent,subject:'site-user'}}]);
  assert.equal(providerCalls(),0);
 });
+
+test('sandbox catalog still denies an approved $1 offer without a Stripe product mapping',async()=>{
+ const {env,providerCalls}=fixture();
+ const mappings=JSON.parse(env.TEST_STRIPE_CONFIG);
+ delete mappings.products.chief;
+ env.TEST_STRIPE_CONFIG=JSON.stringify(mappings);
+ env.APPROVED_PLANS=JSON.stringify({chief:{...plan,intro:{approved:true,firstInvoiceAmountMinor:100,couponId:'coupon_once',
+   renewalConsentRequired:true,tax:{behavior:'inclusive',productCode:'txcd_10105001'}}}});
+ env.INTRODUCTORY_OFFERS_ENABLED='true';
+ const response=await worker.fetch(incoming('/site-sandbox/catalog'),env);
+ assert.equal(response.status,200);
+ assert.equal((await response.json()).find(x=>x.id==='chief').purchaseStatus,'unavailable');
+ assert.equal(providerCalls(),0);
+});
