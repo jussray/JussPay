@@ -354,6 +354,8 @@ export default {async fetch(request,env){try{
       return json({error:'product_not_available'},409);
     if(!siteSandboxOfferAvailable(input.product,catalog[input.product],env))
       return json({error:'introductory_offer_required'},503);
+    if(!Object.hasOwn(stripeConfiguration(env).products,input.product))
+      return json({error:'product_mapping_required'},503);
   }
   return routeUser(env,subject,url.pathname,{product:input.product,introConsent:input.introConsent});
 }catch(e){return json({error:e.status?e.message:'internal_error'},e.status||500);}}};
