@@ -273,7 +273,7 @@ export default {async fetch(request,env){try{
   if(url.pathname==='/catalog' && request.method==='GET'){
     const catalog=plans(env);let operational=true;try{ready(env);if(env.APPROVED_REFUND_POLICY!=='account_hold')fail(503,'refund_policy_not_approved');}catch{operational=false;}return json(Object.entries(PRODUCTS).filter(([id])=>id!==EXACT_MATCH||Object.hasOwn(catalog,id)).map(([id,name])=>({
       id,name,
-      purchaseStatus:operational&&env.PAYMENTS_ENABLED==='true'&&catalogOfferAvailable(id,catalog[id],env)
+      purchaseStatus:operational&&env.PAYMENTS_ENABLED==='true'&&Object.hasOwn(stripeConfiguration(env).products,id)&&catalogOfferAvailable(id,catalog[id],env)
         ?'requires_provider_validation':'unavailable',
       providerAvailabilityVerified:false,offerConfigured:Boolean(catalog[id]),
       ...(catalog[id]?{unitAmount:catalog[id].unitAmount,currency:catalog[id].currency,
@@ -372,6 +372,7 @@ export class BillingAccount {
          c.interval!=='month' || c.termsUrl!==p.termsUrl)fail(409,'renewal_consent_required');
       if(await this.state.storage.get(`introRedeemed:${input.product}`))fail(409,'introductory_offer_already_redeemed');
     }
+    if(path==='/checkout'&&!Object.hasOwn(stripeConfiguration(this.env).products,input.product))fail(503,'product_mapping_required');
     await account(this.env,path==='/checkout');
     let customer=await this.state.storage.get('customer');
     if(!customer){
