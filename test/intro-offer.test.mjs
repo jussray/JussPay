@@ -82,7 +82,7 @@ function scenario({intro=plan.intro,renewalConsent=consent,invalidCoupon=false,f
     if(path==='/v1/invoices/in_renewal')return Response.json({
       id:'in_renewal',customer:'cus_persona',parent:{subscription_details:{subscription:'sub_intro'}},
       livemode:false,status:'paid',billing_reason:'subscription_cycle',
-      currency:'usd',total:1900,amount_paid:1900,amount_remaining:0,automatic_tax:{enabled:true,status:'complete'},
+      currency:'usd',total:renewal,amount_paid:renewal,amount_remaining:0,automatic_tax:{enabled:true,status:'complete'},
       lines:{has_more:false,data:[{quantity:1,pricing:{price_details:{price:plan.priceId}},period:{end:renewalEnd}}]},
       ...renewalOverrides
     });
@@ -535,6 +535,22 @@ for(const [sku,renewal] of Object.entries({protect_one:499,protect_two:1900,prot
       assert.equal((await s.checkout()).status,200);
       assert.equal((await signedEvent(s.env,'evt_protect_invalid','invoice.paid',{id:'in_first',customer:'cus_persona',subscription:'sub_intro'})).status,200);
       assert.deepEqual(await s.billing.readEntitlements(),[]);
+    }
+  });
+}
+
+for(const [sku,renewal] of Object.entries({protect_one:499,protect_two:1900,protect_one_business:999,protect_two_business:2900})){
+  test(sku+' keeps access bounded by verified paid invoices',async()=>{
+    for(const renewalOverrides of [{},{status:'open',amount_paid:0,amount_remaining:renewal},{total:1,amount_paid:1},{livemode:true},{parent:{subscription_details:{subscription:'sub_other'}}}]){
+      const s=scenario({sku,renewal,renewalConsent:{...consent,renewalAmountMinor:renewal},renewalOverrides});
+      assert.equal((await s.checkout()).status,200);
+      assert.equal((await s.ev()).status,200);
+      const [{until}]=await s.billing.readEntitlements();
+      s.renew();
+      assert.equal((await s.ev('evt_protect_renew')).status,200);
+      const [next]=await s.billing.readEntitlements();
+      if(Object.keys(renewalOverrides).length===0)assert.ok(next.until>until);
+      else assert.equal(next.until,until);
     }
   });
 }
