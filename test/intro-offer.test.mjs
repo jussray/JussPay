@@ -21,12 +21,18 @@ function scenario({intro=plan.intro,renewalConsent=consent,invalidCoupon=false,f
   sharedCoupon=false,renewalOverrides={}}={}) {
   const {env,billing,state}=combinedEnv({subject:'person-a'});
   const exact=sku==='exact_match';
-  const stripeProduct=exact?'prod_exactmatchsandbox':PRODUCT_IDS[sku];
+  const protectSandbox=!live&&sku.startsWith('protect_');
+  const stripeProduct=exact?'prod_exactmatchsandbox':protectSandbox?'prod_'+sku.replaceAll('_','')+'fixture':PRODUCT_IDS[sku];
   const config={...plan,intro,unitAmount:renewal,entitlements};
   env.APPROVED_PLANS=JSON.stringify({[sku]:config});
   if(exact){
     env.EXACT_MATCH_SANDBOX_ENABLED='true';
     env.EXACT_MATCH_SANDBOX_CHECKOUT_ENABLED='true';
+    const mapping=JSON.parse(env.TEST_STRIPE_CONFIG);
+    mapping.products[sku]=stripeProduct;
+    env.TEST_STRIPE_CONFIG=JSON.stringify(mapping);
+  }
+  if(protectSandbox){
     const mapping=JSON.parse(env.TEST_STRIPE_CONFIG);
     mapping.products[sku]=stripeProduct;
     env.TEST_STRIPE_CONFIG=JSON.stringify(mapping);
@@ -491,3 +497,44 @@ test('catalog does not advertise an intro that is missing approved tax configura
   assert.equal((await s.checkout()).status,503);
   assert.deepEqual(s.calls,[]);
 });
+
+ 
+// These tests exercise the Worker with simulated provider responses only.
+for(const [sku,renewal] of Object.entries({protect_one:499,protect_two:1900,protect_one_business:999,protect_two_business:2900})){
+  const options={sku,renewal,entitlements:[sku+'.fixture_access'],renewalConsent:{...consent,renewalAmountMinor:renewal}};
+  test(sku+' sandbox: exact $1 checkout and signed paid invoice grant only its own entitlement',async()=>{
+    const s=scenario(options);
+    const offer=await worker.fetch(new Request('https://billing.example/offer?product='+sku,{headers:{authorization:'Bearer person-a'}}),s.env);
+    assert.equal(offer.status,200);
+    const quote=await offer.json();
+    assert.equal(quote.firstInvoiceAmountMinor,100);
+    assert.equal(quote.renewalAmountMinor,renewal);
+    assert.equal(quote.billingMode,'test');
+    const checkout=await s.checkout();
+    assert.equal(checkout.status,200);
+    assert.equal((await checkout.json()).firstInvoiceAmountMinor,100);
+    assert.deepEqual(await s.billing.readEntitlements(),[]);
+    const event={id:'in_first',customer:'cus_persona',subscription:'sub_intro'};
+    assert.equal((await signedEvent(s.env,'evt_protect_paid','invoice.paid',event)).status,200);
+    assert.deepEqual((await s.billing.readEntitlements()).map(({product,entitlements})=>({product,entitlements})),[{product:sku,entitlements:options.entitlements}]);
+    assert.equal((await signedEvent(s.env,'evt_protect_paid','invoice.paid',event)).status,200);
+    assert.equal((await s.billing.readEntitlements()).length,1);
+    const repeat=await s.checkout();
+    assert.equal(repeat.status,409);
+    assert.equal((await repeat.json()).error,'introductory_offer_already_redeemed');
+  });
+  test(sku+' sandbox: bad consent, discount or invoice cannot unlock access',async()=>{
+    for(const overrides of [{renewalConsent:{...options.renewalConsent,renewalAmountMinor:renewal+1}},{invalidCoupon:true},{sharedCoupon:true}]){
+      const s=scenario({...options,...overrides});
+      assert.ok([409,503].includes((await s.checkout()).status));
+      assert.ok(!s.calls.some(x=>x.path==='/v1/checkout/sessions'));
+      assert.deepEqual(await s.billing.readEntitlements(),[]);
+    }
+    for(const overrides of [{firstInvoicePaid:false},{invoiceTotal:101},{invoicePrice:'price_wrong'},{wrongMode:true}]){
+      const s=scenario({...options,...overrides});
+      assert.equal((await s.checkout()).status,200);
+      assert.equal((await signedEvent(s.env,'evt_protect_invalid','invoice.paid',{id:'in_first',customer:'cus_persona',subscription:'sub_intro'})).status,200);
+      assert.deepEqual(await s.billing.readEntitlements(),[]);
+    }
+  });
+}
