@@ -68,6 +68,8 @@ export function plans(env){
   if(!exactSandbox(env))delete values[EXACT_MATCH];
   for(const [product,p] of Object.entries(values)){
     if(!Object.hasOwn(PRODUCTS,product) || merchantRoute(product)?.lane!=='core' || p.approved!==true || !/^price_[a-zA-Z0-9]+$/.test(p.priceId || '') || !Array.isArray(p.entitlements) || !p.entitlements.length || p.entitlements.some(x=>typeof x!=='string'||!x.length||x.length>100) || !Number.isSafeInteger(p.unitAmount) || p.unitAmount<1 || !/^[a-z]{3}$/.test(p.currency || '') || !['month','year'].includes(p.interval) || typeof p.termsUrl!=='string' || !p.termsUrl.startsWith('https://')) fail(503,'unapproved_catalog');
+    const protectPlan=Object.hasOwn(PROTECT_LIVE_PLANS,product)?PROTECT_LIVE_PLANS[product]:null;
+    if(protectPlan&&(p.unitAmount!==protectPlan.unitAmount||p.currency!==protectPlan.currency||p.interval!==protectPlan.interval))fail(503,'invalid_protect_subscription');
     if(product===EXACT_MATCH&&(p.unitAmount!==1900||p.currency!=='usd'||p.interval!=='month'||
        p.entitlements.length!==1||p.entitlements[0]!==EXACT_MATCH_ENTITLEMENT||
        !p.intro?.tax))fail(503,'invalid_exact_match_subscription');
@@ -109,13 +111,13 @@ function validIntroCheckout(session,env){
 }
 // The latest subscription period is not payment evidence. An Exact Match renewal
 // can extend access only through its fully paid, same-subscription sandbox invoice.
-function exactMatchRenewal(invoice,invoiceId,customerId,subscription,plan,until){
+function verifiedIntroRenewal(invoice,invoiceId,customerId,subscription,plan,until,livemode){
   const parent=typeof invoice.subscription==='string'?invoice.subscription:invoice.parent?.subscription_details?.subscription;
   const lines=invoice.lines?.data;
   const line=Array.isArray(lines)&&lines.length===1?lines[0]:null;
   const price=line?.price?.id||line?.pricing?.price_details?.price;
   return invoice.id===invoiceId&&invoice.customer===customerId&&parent===subscription&&
-    invoice.livemode===false&&invoice.status==='paid'&&invoice.billing_reason==='subscription_cycle'&&
+    invoice.livemode===livemode&&invoice.status==='paid'&&invoice.billing_reason==='subscription_cycle'&&
     invoice.currency==='usd'&&invoice.total===plan.unitAmount&&invoice.amount_paid===plan.unitAmount&&
     invoice.amount_remaining===0&&invoice.automatic_tax?.enabled===true&&invoice.automatic_tax.status==='complete'&&
     invoice.lines?.has_more===false&&line?.quantity===1&&price===plan.priceId&&line.period?.end===until;
@@ -493,6 +495,7 @@ export class BillingAccount {
     const until=item?.current_period_end || s.current_period_end || 0;
     let introVerified=true;
     let entitlementUntil=until;
+    const strictPaidPeriod=product===EXACT_MATCH||Object.hasOwn(PROTECT_LIVE_PLANS,product);
     if(p?.intro){
       introVerified=false;
       if(s.status==='active'&&item?.price?.id===p.priceId&&item.quantity===1&&until>Date.now()/1000 &&
@@ -502,12 +505,12 @@ export class BillingAccount {
       if(existing?.customer===customerId && existing.priceId===p.priceId &&
          existing.couponId===p.intro.couponId && existing.amountPaid===100 &&
          (!p.intro.tax||existing.taxCode===p.intro.tax.productCode)){
-        if(product===EXACT_MATCH){
+        if(strictPaidPeriod){
           let paidUntil=Number.isSafeInteger(existing.paidUntil)?existing.paidUntil:0;
           const invoiceId=typeof s.latest_invoice==='string'?s.latest_invoice:s.latest_invoice?.id;
           if(paidUntil>0 && Number.isSafeInteger(until) && until>paidUntil && /^in_[A-Za-z0-9_]+$/.test(invoiceId||'')){
             const invoice=await stripe(this.env,`invoices/${encodeURIComponent(invoiceId)}`);
-            if(exactMatchRenewal(invoice,invoiceId,customerId,subscription,p,until)){
+            if(verifiedIntroRenewal(invoice,invoiceId,customerId,subscription,p,until,this.env.STRIPE_LIVE==='true')){
               paidUntil=until;
               await this.state.storage.put(receiptKey,{...existing,paidUntil,renewalInvoiceId:invoiceId});
             }
@@ -532,12 +535,12 @@ export class BillingAccount {
              invoice.total===100&&invoice.amount_paid===100&&invoice.amount_remaining===0&&
              (!p.intro.tax||(invoice.automatic_tax?.enabled===true&&invoice.automatic_tax.status==='complete'))&&
              invoice.lines?.has_more===false&&lines.length===1&&invLine.quantity===1&&linePrice===p.priceId&&
-             (product!==EXACT_MATCH||(Number.isSafeInteger(until)&&invLine.period?.end===until))&&
+             (!strictPaidPeriod||(Number.isSafeInteger(until)&&invLine.period?.end===until))&&
              s.metadata?.jusspay_intro==='usd_100_first_month_v1'){
             await this.state.storage.transaction(async txn=>{
               await txn.put(receiptKey,{customer:customerId,priceId:p.priceId,
                 couponId:p.intro.couponId,amountPaid:100,invoiceId,
-                ...(product===EXACT_MATCH?{paidUntil:until}:{}),
+                ...(strictPaidPeriod?{paidUntil:until}:{}),
                 ...(p.intro.tax?{taxCode:p.intro.tax.productCode}:{})});
               await txn.put(`introRedeemed:${product}`,{subscription,invoiceId});
             });
