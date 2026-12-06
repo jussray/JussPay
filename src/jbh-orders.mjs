@@ -99,6 +99,13 @@ function automaticTaxEnabled(env){
   if(value!=='true')fail(503,'jbh_tax_configuration_invalid');
   return true;
 }
+// Health must not advertise a catalog whose orders would fail local validation.
+function validateCheckoutCatalogPricing(env,catalog=jbhCatalog(env)){
+  persistentPriceMap(env,catalog);
+  const shipping=jbhShipping(env);
+  if(automaticTaxEnabled(env)&&(!validTaxCode(shipping.taxCode)||
+    Object.values(catalog).some(product=>!validTaxCode(product.taxCode))))fail(503,'jbh_tax_configuration_invalid');
+}
 async function verifyPersistentPrices(env,items){
   for(const x of items){
     if(!x.stripePriceId)continue;
@@ -276,7 +283,8 @@ export async function handleJbh(request,env){
         !await sameSecret(request.headers.get('x-jbh-monitor-key'),key))fail(401,'monitor_key_required');
       const result=jbhConfigurationReview(env,{
         ready:()=>jbhReady(env),catalog:()=>jbhCatalog(env),shipping:()=>jbhShipping(env),
-        owner:()=>requireLiveOwnerQueue(env),privateReceiver:()=>requireLivePrivateReceiptConfig(env),authority:items=>liveVendorAuthority(env,items)
+        owner:()=>requireLiveOwnerQueue(env),privateReceiver:()=>requireLivePrivateReceiptConfig(env),
+        checkoutPricing:()=>validateCheckoutCatalogPricing(env),authority:items=>liveVendorAuthority(env,items)
       });
       const releaseSha=/^[a-f0-9]{40}$/.test(env.RELEASE_SHA||'')?env.RELEASE_SHA:null;
       return new Response(JSON.stringify({schema:'jusspay/jbh-monitoring-preflight@v1',releaseSha,...result}),{
@@ -289,7 +297,8 @@ export async function handleJbh(request,env){
       await requireOwner(request,env);
       const result=jbhConfigurationReview(env,{
         ready:()=>jbhReady(env),catalog:()=>jbhCatalog(env),shipping:()=>jbhShipping(env),
-        owner:()=>requireLiveOwnerQueue(env),privateReceiver:()=>requireLivePrivateReceiptConfig(env),authority:items=>liveVendorAuthority(env,items)
+        owner:()=>requireLiveOwnerQueue(env),privateReceiver:()=>requireLivePrivateReceiptConfig(env),
+        checkoutPricing:()=>validateCheckoutCatalogPricing(env),authority:items=>liveVendorAuthority(env,items)
       });
       return json(result,result.configurationValid?200:503);
     }
@@ -302,9 +311,8 @@ export async function handleJbh(request,env){
       requireLiveOwnerQueue(env);
       const catalog=jbhCatalog(env);
       if(Object.keys(catalog).length===0)fail(503,'jbh_catalog_unavailable');
-      persistentPriceMap(env,catalog);
-      jbhShipping(env);
-      if(live)liveVendorAuthority(env,Object.entries(jbhCatalog(env)).map(([sku,p])=>({sku,vendor:p.vendor})));
+      validateCheckoutCatalogPricing(env,catalog);
+      if(live)liveVendorAuthority(env,Object.entries(catalog).map(([sku,p])=>({sku,vendor:p.vendor})));
       await requireLivePrivateReceiverReady(env);
       await jbhAccount(env,true);
       return json({ready:true,mode:live?'live':'sandbox',chargesEnabled:true,
