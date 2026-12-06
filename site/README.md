@@ -62,6 +62,14 @@ JUSSPAY_PUBLIC_PREVIEW_URL=https://YOUR-STAGING-WORKER.workers.dev \
   node scripts/verify-public-http-parity.mjs
 ```
 
+For the full-scene fit candidate, the parity verifier permits **only one exact**
+`<style id="full-scene-viewport-fit">…</style>` injection containing the
+reviewed `FULL_SCENE_CSS` module. It strips exactly that byte-for-byte fragment
+from the staging response before comparing against the pinned production HTML
+digest. A missing, changed, duplicate, or additional HTML fragment still blocks
+release. This does not waive independent staging visual review or authentication
+and payment boundaries.
+
 The script compares unauthenticated root HTML against the pinned live SHA-256,
 request status and headers, read-only account-session denial, HEAD requests and
 404 handling against production. It requires a valid, distinct HTTPS preview,
