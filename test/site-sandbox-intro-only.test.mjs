@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import worker,{catalogOfferAvailable,siteSandboxOfferAvailable} from '../src/worker.mjs';
+import worker,{plans,catalogOfferAvailable,siteSandboxOfferAvailable} from '../src/worker.mjs';
 import {combinedEnv} from './harness.mjs';
 
-const plan={approved:true,priceId:'price_chief_test',unitAmount:2900,currency:'usd',
+const plan={approved:true,priceId:'price_chieftest',unitAmount:2900,currency:'usd',
   interval:'month',termsUrl:'https://merchant.example/terms',entitlements:['chief.personal']};
 function fixture(){
  const h=combinedEnv({subject:'site-user'});
@@ -12,6 +12,7 @@ function fixture(){
  h.env.TEST_STRIPE_CONFIG=JSON.stringify(mappings);
  h.env.APPROVED_PLANS=JSON.stringify({chief:plan});
  h.env.INTRODUCTORY_OFFERS_ENABLED='false';
+ assert.deepEqual(plans(h.env).chief,plan,'fixture must satisfy the existing catalog contract before testing introductory eligibility');
  let providerCalls=0;
  h.env.STRIPE_FETCH=async()=>{providerCalls++;throw Error('Provider must not be called');};
  return {env:h.env,providerCalls:()=>providerCalls};
