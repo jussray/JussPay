@@ -26,7 +26,7 @@ test('all missing resources fail closed without leaking secret values',()=>{
 });
 test('complete configuration is NOT proof of provider, billing, checkout or vendor readiness',()=>{
   const report=auditJussPayProduction(complete());
-  assert.equal(report.configurationReady,true);
+  assert.equal(report.configurationReady,true,JSON.stringify(report.checks));
   assert.deepEqual(report.blockers,[]);
   assert.equal(report.liveChargingVerified,false);
   assert.equal(report.billingStatusVerified,false);
@@ -137,7 +137,7 @@ test('a configured live introductory offer counts while a separate full-price pl
 test('FCR paid-access readiness requires its exact live offer and dedicated bridge bindings',()=>{
   const baseline=complete();
   const ready=auditJussPayProduction(baseline);
-  assert.equal(ready.fcrConfigurationReady,true);
+  assert.equal(ready.fcrConfigurationReady,true,JSON.stringify(ready.checks));
   assert.equal(ready.liveChargingVerified,false);
 
   const mutations=[
