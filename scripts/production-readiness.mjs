@@ -20,23 +20,25 @@ const recurringApproved=list=>{
         LIVE_INTRODUCTORY_OFFERS_ENABLED:flag(list,'LIVE_INTRODUCTORY_OFFERS_ENABLED')?'true':'false'}));
   }catch{return false;}
 };
-const fcrCatalogAvailable=list=>{
-  if(!Array.isArray(list))return false;
+const fcrCatalogChecks=list=>{
+  if(!Array.isArray(list))return {catalogPresent:false,entitlementMatches:false,offerEligible:false};
   const catalogs=list.filter(x=>x?.name==='APPROVED_PLANS');
   const entitlements=list.filter(x=>x?.name==='FCR_ENTITLEMENT_CODE');
   if(catalogs.length!==1||catalogs[0].type!=='plain_text'||
      entitlements.length!==1||entitlements[0].type!=='plain_text'||
-     !/^fcr\.[a-z0-9_.-]{1,95}$/.test(entitlements[0].text||''))return false;
+     !/^fcr\\.[a-z0-9_.-]{1,95}$/.test(entitlements[0].text||'')) {
+    return {catalogPresent:false,entitlementMatches:false,offerEligible:false};
+  }
   try{
     const catalog=plans({APPROVED_PLANS:catalogs[0].text});
     const plan=catalog.fcr;
-    // The FCR offer must exist, be live-eligible, and grant the exact entitlement
-    // consumed by the dedicated FCR readback endpoint.
-    return Object.hasOwn(PRODUCT_IDS,'fcr')&&Boolean(plan)&&
-      plan.entitlements.includes(entitlements[0].text)&&
-      catalogOfferAvailable('fcr',plan,{STRIPE_LIVE:'true',
-        LIVE_INTRODUCTORY_OFFERS_ENABLED:flag(list,'LIVE_INTRODUCTORY_OFFERS_ENABLED')?'true':'false'});
-  }catch{return false;}
+    const catalogPresent=Object.hasOwn(PRODUCT_IDS,'fcr')&&Boolean(plan);
+    const entitlementMatches=Boolean(plan)&&Array.isArray(plan.entitlements)&&
+      plan.entitlements.includes(entitlements[0].text);
+    const offerEligible=Boolean(plan)&&catalogOfferAvailable('fcr',plan,{STRIPE_LIVE:'true',
+      LIVE_INTRODUCTORY_OFFERS_ENABLED:flag(list,'LIVE_INTRODUCTORY_OFFERS_ENABLED')?'true':'false'});
+    return {catalogPresent,entitlementMatches,offerEligible};
+  }catch{return {catalogPresent:false,entitlementMatches:false,offerEligible:false};}
 };
 export function auditJussPayProduction(input={}){
   const {core=[],site=[],auth=[],receiver=[],storefront=[],routes=[],deployed={}}=input;
@@ -62,7 +64,10 @@ export function auditJussPayProduction(input={}){
   add('subscription_catalog_empty',recurringApproved(core));
   add('subscription_refund_policy_missing',flag(core,'APPROVED_REFUND_POLICY','account_hold'));
   add('subscription_app_origin_missing',flag(core,'APP_ORIGIN','https://jusspay.jussco.company'));
-  add('fcr_entitlement_catalog_unavailable',fcrCatalogAvailable(core));
+  const fcrCatalog=fcrCatalogChecks(core);
+  add('fcr_entitlement_catalog_available',fcrCatalog.catalogPresent);
+  add('fcr_entitlement_code_matches_plan',fcrCatalog.entitlementMatches);
+  add('fcr_entitlement_offer_eligible',fcrCatalog.offerEligible);
   add('fcr_entitlement_bridge_disabled',flag(core,'FCR_ENTITLEMENT_BRIDGE_ENABLED'));
   add('fcr_entitlement_bridge_key_missing',cred(core,'FCR_ENTITLEMENT_BRIDGE_KEY'));
   add('fcr_entitlement_issuer_missing',has(core,'FCR_ENTITLEMENT_ISSUER','plain_text')&&core.some(b=>b.name==='FCR_ENTITLEMENT_ISSUER'&&/^https:\/\/[a-z0-9-]+\.supabase\.co\/auth\/v1$/.test(b.text||'')));
