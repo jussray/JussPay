@@ -26,7 +26,7 @@ function jbhEnv(overrides={}){
     JBH_STOREFRONT_ORIGIN:'https://jussbeautifulhair.com',JBH_CATALOG:JSON.stringify(CATALOG),
     JBH_SHIPPING:JSON.stringify({standard:800,express:1500,freeStandardOver:7000}),
     JBH_JUSSPAY_RECEIPTS_ENABLED:'true',JBH_JUSSPAY_RECEIPT_SECRET:'r'.repeat(40),
-    JBH_PRIVATE_WORKER:{fetch:async()=>new Response('{}',{status:200})},
+    JBH_PRIVATE_WORKER:{fetch:async request=>Response.json(sandboxReceiptAck(await request.json()))},
     STRIPE_FETCH:async(url,init={})=>{
       const u=String(url).replace('https://api.stripe.com/v1/','');calls.push({path:u,method:init.method||'GET',headers:init.headers,body:init.body?Object.fromEntries(init.body):null});
       if(u==='account')return Response.json({id:env.__accountId||(env.JBH_STRIPE_LIVE==='true'?JBH_LIVE_ACCOUNT:'acct_1TestJbhSandbox'),charges_enabled:true,details_submitted:true});
@@ -72,6 +72,12 @@ async function signed(event,secret=WEBHOOK_SECRET){
   return new Request('https://pay.example/jbh/webhook',{method:'POST',headers:{'stripe-signature':`t=${t},v1=${sig}`},body:raw});
 }
 const completed=(id,sessionId,extra={})=>({id,livemode:false,type:'checkout.session.completed',data:{object:{id:sessionId,...extra}}});
+const sandboxReceiptAck=(payload,patch={})=>({
+  schema:'jbh-private/jusspay-sandbox-receipt@v1',received:true,livemode:false,
+  orderId:payload.orderId,eventId:payload.eventId,paymentIntentId:payload.paymentIntentId,
+  state:payload.state==='awaiting_owner_dispatch'?'awaiting_owner_review':'hold',duplicate:false,...patch
+});
+
 
 async function paidOrder(h,items){
   const selected=items || (h.env.JBH_STRIPE_LIVE==='true'?[{sku:'BRAZ-SEW-BW-10-12-14',quantity:1}]:[{sku:'BRAZ-SEW-BW-10-12-14',quantity:1},{sku:'JBH-BS-14',quantity:2}]);
@@ -436,7 +442,7 @@ test('private sandbox receipt is signed, retryable and sent only once after veri
     JBH_PRIVATE_WORKER:{fetch:async request=>{
       const raw=await request.text();
       deliveries.push({raw,signature:request.headers.get('x-jbh-jusspay-signature')});
-      return new Response('{}',{status:unavailable?503:200});
+      return unavailable?new Response('{}',{status:503}):Response.json(sandboxReceiptAck(JSON.parse(raw)));
     }}
   });
   const {orderId,sessionId}=await paidOrder(h);
@@ -455,9 +461,10 @@ test('private sandbox receipt is signed, retryable and sent only once after veri
 
 test('sandbox private receipt retry alarm recovers a transient receiver failure',async()=>{
   let sends=0;let alarm=null;
-  const h=jbhEnv({JBH_PRIVATE_WORKER:{fetch:async()=>{
+  const h=jbhEnv({JBH_PRIVATE_WORKER:{fetch:async request=>{
     sends++;
-    return new Response('{}',{status:sends===1?503:200});
+    if(sends===1)return new Response('{}',{status:503});
+    return Response.json(sandboxReceiptAck(await request.json()));
   }}});
   const storage=h.book.state.storage;
   storage.getAlarm=async()=>alarm;storage.setAlarm=async t=>{alarm=t;};storage.deleteAlarm=async()=>{alarm=null;};
@@ -493,7 +500,7 @@ test('signed refund hold is forwarded and replay does not duplicate a delivered 
   const h=jbhEnv({
     JBH_JUSSPAY_RECEIPTS_ENABLED:'true',
     JBH_JUSSPAY_RECEIPT_SECRET:'r'.repeat(40),
-    JBH_PRIVATE_WORKER:{fetch:async request=>{deliveries.push(JSON.parse(await request.text()));return new Response('{}',{status:200});}}
+    JBH_PRIVATE_WORKER:{fetch:async request=>{const payload=await request.json();deliveries.push(payload);return Response.json(sandboxReceiptAck(payload));}}
   });
   const {orderId,sessionId}=await paidOrder(h);
   await worker.fetch(await signed(completed('evt_hold_first',sessionId)),h.env);
@@ -502,6 +509,31 @@ test('signed refund hold is forwarded and replay does not duplicate a delivered 
   assert.equal(deliveries[1].orderId,orderId);
   await worker.fetch(await signed(refunded('evt_hold_second')),h.env);
   assert.equal(deliveries.length,2);
+});
+
+
+test('sandbox delivery rejects a generic or misbound HTTP 200 and retries until exact receipt acknowledgment',async()=>{
+  let attempts=0;
+  const received=[];
+  const h=jbhEnv({JBH_PRIVATE_WORKER:{fetch:async request=>{
+    const payload=await request.json();received.push(payload);attempts++;
+    if(attempts===1)return Response.json({received:true});
+    if(attempts===2)return Response.json(sandboxReceiptAck(payload,{eventId:'evt_wrong'}));
+    return Response.json(sandboxReceiptAck(payload));
+  }}});
+  const {orderId,sessionId}=await paidOrder(h);
+  const event=completed('evt_sandbox_ack',sessionId);
+  await worker.fetch(await signed(event),h.env);
+  assert.equal((await h.book.state.storage.get('private-receipt:'+orderId)).delivered,false);
+  await worker.fetch(await signed(event),h.env);
+  assert.equal((await h.book.state.storage.get('private-receipt:'+orderId)).delivered,false);
+  await worker.fetch(await signed(event),h.env);
+  const stored=await h.book.state.storage.get('private-receipt:'+orderId);
+  assert.equal(stored.delivered,true);
+  assert.equal(stored.receiverState,'awaiting_owner_review');
+  assert.equal(attempts,3);
+  assert.deepEqual(received[0],received[1]);
+  assert.deepEqual(received[1],received[2]);
 });
 
 
