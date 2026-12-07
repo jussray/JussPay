@@ -21,25 +21,25 @@ const recurringApproved=list=>{
   }catch{return false;}
 };
 const fcrCatalogChecks=list=>{
-  if(!Array.isArray(list))return {productMapped:Object.hasOwn(PRODUCT_IDS,'fcr'),catalogPresent:false,entitlementMatches:false,offerEligible:false};
+  const productMapped=Object.hasOwn(PRODUCT_IDS,'fcr');
+  if(!Array.isArray(list))return {productMapped,catalogParsed:false,catalogPresent:false,entitlementMatches:false,offerEligible:false};
   const catalogs=list.filter(x=>x?.name==='APPROVED_PLANS');
   const entitlements=list.filter(x=>x?.name==='FCR_ENTITLEMENT_CODE');
   if(catalogs.length!==1||catalogs[0].type!=='plain_text'||
      entitlements.length!==1||entitlements[0].type!=='plain_text'||
      !/^fcr\\.[a-z0-9_.-]{1,95}$/.test(entitlements[0].text||'')) {
-    return {catalogPresent:false,entitlementMatches:false,offerEligible:false};
+    return {productMapped,catalogParsed:false,catalogPresent:false,entitlementMatches:false,offerEligible:false};
   }
   try{
     const catalog=plans({APPROVED_PLANS:catalogs[0].text});
     const plan=catalog.fcr;
-    const productMapped=Object.hasOwn(PRODUCT_IDS,'fcr');
     const catalogPresent=Boolean(plan);
     const entitlementMatches=Boolean(plan)&&Array.isArray(plan.entitlements)&&
       plan.entitlements.includes(entitlements[0].text);
     const offerEligible=Boolean(plan)&&catalogOfferAvailable('fcr',plan,{STRIPE_LIVE:'true',
       LIVE_INTRODUCTORY_OFFERS_ENABLED:flag(list,'LIVE_INTRODUCTORY_OFFERS_ENABLED')?'true':'false'});
-    return {productMapped,catalogPresent,entitlementMatches,offerEligible};
-  }catch{return {catalogPresent:false,entitlementMatches:false,offerEligible:false};}
+    return {productMapped,catalogParsed:true,catalogPresent,entitlementMatches,offerEligible};
+  }catch{return {productMapped,catalogParsed:false,catalogPresent:false,entitlementMatches:false,offerEligible:false};}
 };
 export function auditJussPayProduction(input={}){
   const {core=[],site=[],auth=[],receiver=[],storefront=[],routes=[],deployed={}}=input;
@@ -67,6 +67,7 @@ export function auditJussPayProduction(input={}){
   add('subscription_app_origin_missing',flag(core,'APP_ORIGIN','https://jusspay.jussco.company'));
   const fcrCatalog=fcrCatalogChecks(core);
   add('fcr_entitlement_product_mapping_present',fcrCatalog.productMapped);
+  add('fcr_entitlement_catalog_parsed',fcrCatalog.catalogParsed);
   add('fcr_entitlement_catalog_available',fcrCatalog.catalogPresent);
   add('fcr_entitlement_code_matches_plan',fcrCatalog.entitlementMatches);
   add('fcr_entitlement_offer_eligible',fcrCatalog.offerEligible);
