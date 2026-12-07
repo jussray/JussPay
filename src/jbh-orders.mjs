@@ -613,7 +613,15 @@ export class JbhOrderBook{
     try{
       const response=await signedPrivateRequest(env,settings,'paid-receipt',pending.payload);
       if(!response.ok)return;
-      if(!settings.live){await storage.put(key,{...pending,delivered:true});return;}
+      if(!settings.live){
+        const ack=await response.json();
+        if(ack?.schema!=='jbh-private/jusspay-sandbox-receipt@v1'||ack.received!==true||ack.livemode!==false||
+           ack.orderId!==orderId||ack.eventId!==pending.payload.eventId||
+           ack.paymentIntentId!==pending.payload.paymentIntentId||typeof ack.duplicate!=='boolean'||
+           !['awaiting_owner_review','hold'].includes(ack.state)||(kind==='hold'&&ack.state!=='hold'))return;
+        await storage.put(key,{...pending,delivered:true,receiverState:ack.state});
+        return;
+      }
       const ack=await response.json();
       if(ack?.schema!=='jbh-private/jusspay-live-receipt@v1'||ack.received!==true||ack.livemode!==true||
          ack.orderId!==orderId||ack.eventId!==pending.payload.eventId||typeof ack.duplicate!=='boolean'||
