@@ -21,7 +21,7 @@ const recurringApproved=list=>{
   }catch{return false;}
 };
 const fcrCatalogChecks=list=>{
-  if(!Array.isArray(list))return {catalogPresent:false,entitlementMatches:false,offerEligible:false};
+  if(!Array.isArray(list))return {productMapped:Object.hasOwn(PRODUCT_IDS,'fcr'),catalogPresent:false,entitlementMatches:false,offerEligible:false};
   const catalogs=list.filter(x=>x?.name==='APPROVED_PLANS');
   const entitlements=list.filter(x=>x?.name==='FCR_ENTITLEMENT_CODE');
   if(catalogs.length!==1||catalogs[0].type!=='plain_text'||
@@ -32,12 +32,13 @@ const fcrCatalogChecks=list=>{
   try{
     const catalog=plans({APPROVED_PLANS:catalogs[0].text});
     const plan=catalog.fcr;
-    const catalogPresent=Object.hasOwn(PRODUCT_IDS,'fcr')&&Boolean(plan);
+    const productMapped=Object.hasOwn(PRODUCT_IDS,'fcr');
+    const catalogPresent=Boolean(plan);
     const entitlementMatches=Boolean(plan)&&Array.isArray(plan.entitlements)&&
       plan.entitlements.includes(entitlements[0].text);
     const offerEligible=Boolean(plan)&&catalogOfferAvailable('fcr',plan,{STRIPE_LIVE:'true',
       LIVE_INTRODUCTORY_OFFERS_ENABLED:flag(list,'LIVE_INTRODUCTORY_OFFERS_ENABLED')?'true':'false'});
-    return {catalogPresent,entitlementMatches,offerEligible};
+    return {productMapped,catalogPresent,entitlementMatches,offerEligible};
   }catch{return {catalogPresent:false,entitlementMatches:false,offerEligible:false};}
 };
 export function auditJussPayProduction(input={}){
@@ -65,6 +66,7 @@ export function auditJussPayProduction(input={}){
   add('subscription_refund_policy_missing',flag(core,'APPROVED_REFUND_POLICY','account_hold'));
   add('subscription_app_origin_missing',flag(core,'APP_ORIGIN','https://jusspay.jussco.company'));
   const fcrCatalog=fcrCatalogChecks(core);
+  add('fcr_entitlement_product_mapping_present',fcrCatalog.productMapped);
   add('fcr_entitlement_catalog_available',fcrCatalog.catalogPresent);
   add('fcr_entitlement_code_matches_plan',fcrCatalog.entitlementMatches);
   add('fcr_entitlement_offer_eligible',fcrCatalog.offerEligible);
