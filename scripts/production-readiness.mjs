@@ -27,7 +27,7 @@ const fcrCatalogChecks=list=>{
   const entitlements=list.filter(x=>x?.name==='FCR_ENTITLEMENT_CODE');
   if(catalogs.length!==1||catalogs[0].type!=='plain_text'||
      entitlements.length!==1||entitlements[0].type!=='plain_text'||
-     !/^fcr\\.[a-z0-9_.-]{1,95}$/.test(entitlements[0].text||'')) {
+     !/^fcr\.[a-z0-9_.-]{1,95}$/.test(entitlements[0].text||'')) {
     return {productMapped,catalogParsed:false,catalogPresent:false,entitlementMatches:false,offerEligible:false};
   }
   try{
