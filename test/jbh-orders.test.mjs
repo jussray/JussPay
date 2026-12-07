@@ -1121,6 +1121,84 @@ test('live authority is bound to a fresh nonce on every check',async()=>{
   assert.ok(probes.every(p=>p.coreReleaseSha===h.env.RELEASE_SHA));
 });
 
+test('checkout health and owner preflight reject invalid tax setup before any provider call',async()=>{
+ const sku='BRAZ-SEW-BW-10-12-14';
+ const withTax=Object.fromEntries(Object.entries(CATALOG).filter(([id])=>id===sku).map(([id,p])=>[id,{...p,taxCode:'txcd_12345678'}]));
+ for(const overrides of [
+  {JBH_SHIPPING:JSON.stringify({standard:800,express:1500,freeStandardOver:7000})},
+  {JBH_CATALOG:JSON.stringify({[sku]:{...withTax[sku],taxCode:null}})},
+  {JBH_AUTOMATIC_TAX_ENABLED:'misconfigured'}
+ ]){
+  const h=liveEnv({JBH_AUTOMATIC_TAX_ENABLED:'true',JBH_CATALOG:JSON.stringify(withTax),
+   JBH_SHIPPING:JSON.stringify({standard:800,express:1500,freeStandardOver:7000,taxCode:'txcd_12345678'}),...overrides});
+  const health=await worker.fetch(get('/jbh/health',sf),h.env);
+  assert.equal(health.status,503);
+  assert.equal((await health.json()).error,'jbh_tax_configuration_invalid');
+  const preflight=await worker.fetch(get('/jbh/preflight',{'x-jbh-owner-key':OWNER_KEY}),h.env);
+  assert.equal(preflight.status,503);
+  assert.ok((await preflight.json()).blockers.includes('checkout_pricing_or_tax_invalid'));
+  assert.equal(h.calls.length,0);
+ }
+});
+
+test('all JBH readiness endpoints reject malformed price maps and invalid tax configuration',async()=>{
+  const sku='BRAZ-SEW-BW-10-12-14';
+  const monitorKey='monitor_'+'m'.repeat(40);
+  const owner={'x-jbh-owner-key':OWNER_KEY};
+  const monitor={'x-jbh-monitor-key':monitorKey};
+  const catalog={[sku]:{...CATALOG[sku],taxCode:'txcd_12345678'}};
+  const priceMap={[sku]:{priceId:'price_fixture',productId:'prod_fixture'}};
+  const base={JBH_MONITOR_KEY:monitorKey,JBH_CATALOG:JSON.stringify(catalog),
+    JBH_SHIPPING:JSON.stringify({standard:800,express:1500,freeStandardOver:7000,taxCode:'txcd_12345678'}),
+    JBH_AUTOMATIC_TAX_ENABLED:'true',JBH_PERSISTENT_PRICES_ENABLED:'true',JBH_STRIPE_PRICE_MAP:JSON.stringify(priceMap)};
+  for(const [overrides,error] of [
+    [{JBH_STRIPE_PRICE_MAP:'{'},'jbh_stripe_price_map_invalid'],
+    [{JBH_STRIPE_PRICE_MAP:'{}'},'jbh_stripe_price_map_invalid'],
+    [{JBH_STRIPE_PRICE_MAP:JSON.stringify({[sku]:{priceId:'invalid',productId:'prod_fixture'}})},'jbh_stripe_price_map_invalid'],
+    [{JBH_PERSISTENT_PRICES_ENABLED:'invalid'},'jbh_stripe_price_map_invalid'],
+    [{JBH_AUTOMATIC_TAX_ENABLED:'invalid'},'jbh_tax_configuration_invalid'],
+    [{JBH_CATALOG:JSON.stringify({[sku]:{...catalog[sku],taxCode:null}})},'jbh_tax_configuration_invalid'],
+    [{JBH_SHIPPING:JSON.stringify({standard:800,express:1500,freeStandardOver:7000})},'jbh_tax_configuration_invalid']
+  ]){
+    const h=liveEnv({...base,...overrides});
+    const health=await worker.fetch(get('/jbh/health',sf),h.env);
+    assert.equal(health.status,503);
+    assert.equal((await health.json()).error,error);
+    for(const [path,headers] of [['/jbh/preflight',owner],['/jbh/monitoring-preflight',monitor]]){
+      const response=await worker.fetch(get(path,headers),h.env);
+      assert.equal(response.status,503,path);
+      const body=await response.json();
+      assert.equal(body.configurationValid,false);
+      assert.equal(body.providerVerified,false);
+      assert.ok(body.blockers.includes('checkout_pricing_or_tax_invalid'),path);
+    }
+    const launch=await worker.fetch(get('/jbh/launch-readiness',owner),h.env);
+    assert.equal(launch.status,200);
+    const body=await launch.json();
+    assert.equal(body.configurationComplete,false);
+    assert.equal(body.checks.checkoutPricingConfigured,false);
+    assert.equal(body.providerVerified,false);
+    assert.equal(h.calls.length,0);
+    assert.equal(h.sessions.size,0);
+  }
+  const valid=liveEnv(base);
+  const launch=await worker.fetch(get('/jbh/launch-readiness',owner),valid.env);
+  const body=await launch.json();
+  assert.equal(body.checks.checkoutPricingConfigured,true);
+  assert.equal(body.configurationComplete,true);
+  assert.equal(body.providerVerified,false);
+  const denied=await worker.fetch(get('/jbh/monitoring-preflight',owner),valid.env);
+  assert.equal(denied.status,401);
+  const response=await worker.fetch(get('/jbh/monitoring-preflight',monitor),valid.env);
+  assert.equal(response.headers.get('cache-control'),'no-store');
+  const observed=await response.json();
+  assert.equal(observed.providerVerified,false);
+  assert.equal(observed.chargesCollected,false);
+  assert.ok(!observed.blockers.includes('checkout_pricing_or_tax_invalid'));
+  assert.equal(valid.calls.length,0);
+  assert.equal(valid.sessions.size,0);
+});
+
 const bundlesSku='JBH-FIXTURE-BUNDLES';
 const bundlesAuthority=()=>({
   enabled:true,mode:'verified-bundles-owner-handoff',skus:[bundlesSku],

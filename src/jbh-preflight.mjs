@@ -27,6 +27,7 @@ export function jbhConfigurationReview(env,checks){
   const items=catalog.ok?catalog.value:[];
   if(catalog.ok&&!items.length)blockers.push('catalog_empty');
   check('shipping_invalid',checks.shipping);
+  if(items.length&&checks.checkoutPricing)check('checkout_pricing_or_tax_invalid',checks.checkoutPricing);
   check('owner_queue_invalid',checks.owner);
   if(checks.privateReceiver)check('private_receipt_configuration_invalid',checks.privateReceiver);
   if(items.length)check('vendor_authority_unverified',()=>checks.authority(items));
