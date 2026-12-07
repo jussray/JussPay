@@ -20,6 +20,24 @@ const recurringApproved=list=>{
         LIVE_INTRODUCTORY_OFFERS_ENABLED:flag(list,'LIVE_INTRODUCTORY_OFFERS_ENABLED')?'true':'false'}));
   }catch{return false;}
 };
+const fcrCatalogAvailable=list=>{
+  if(!Array.isArray(list))return false;
+  const catalogs=list.filter(x=>x?.name==='APPROVED_PLANS');
+  const entitlements=list.filter(x=>x?.name==='FCR_ENTITLEMENT_CODE');
+  if(catalogs.length!==1||catalogs[0].type!=='plain_text'||
+     entitlements.length!==1||entitlements[0].type!=='plain_text'||
+     !/^fcr\\.[a-z0-9_.-]{1,95}$/.test(entitlements[0].text||''))return false;
+  try{
+    const catalog=plans({APPROVED_PLANS:catalogs[0].text});
+    const plan=catalog.fcr;
+    // The FCR offer must exist, be live-eligible, and grant the exact entitlement
+    // consumed by the dedicated FCR readback endpoint.
+    return Object.hasOwn(PRODUCT_IDS,'fcr')&&Boolean(plan)&&
+      plan.entitlements.includes(entitlements[0].text)&&
+      catalogOfferAvailable('fcr',plan,{STRIPE_LIVE:'true',
+        LIVE_INTRODUCTORY_OFFERS_ENABLED:flag(list,'LIVE_INTRODUCTORY_OFFERS_ENABLED')?'true':'false'});
+  }catch{return false;}
+};
 export function auditJussPayProduction(input={}){
   const {core=[],site=[],auth=[],receiver=[],storefront=[],routes=[],deployed={}}=input;
   const checks={};
@@ -44,6 +62,11 @@ export function auditJussPayProduction(input={}){
   add('subscription_catalog_empty',recurringApproved(core));
   add('subscription_refund_policy_missing',flag(core,'APPROVED_REFUND_POLICY','account_hold'));
   add('subscription_app_origin_missing',flag(core,'APP_ORIGIN','https://jusspay.jussco.company'));
+  add('fcr_entitlement_catalog_unavailable',fcrCatalogAvailable(core));
+  add('fcr_entitlement_bridge_disabled',flag(core,'FCR_ENTITLEMENT_BRIDGE_ENABLED'));
+  add('fcr_entitlement_bridge_key_missing',cred(core,'FCR_ENTITLEMENT_BRIDGE_KEY'));
+  add('fcr_entitlement_issuer_missing',has(core,'FCR_ENTITLEMENT_ISSUER','plain_text')&&core.some(b=>b.name==='FCR_ENTITLEMENT_ISSUER'&&/^https:\\/\\/[a-z0-9-]+\\.supabase\\.co\\/auth\\/v1$/.test(b.text||'')));
+  add('fcr_entitlement_code_missing',has(core,'FCR_ENTITLEMENT_CODE','plain_text')&&core.some(b=>b.name==='FCR_ENTITLEMENT_CODE'&&/^fcr\\.[a-z0-9_.-]{1,95}$/.test(b.text||'')));
   add('subscription_stripe_key_missing',cred(core,'STRIPE_SECRET_KEY'));
   add('subscription_webhook_key_missing',cred(core,'STRIPE_WEBHOOK_SECRET'));
   add('subscription_api_version_missing',cred(core,'STRIPE_API_VERSION')||(has(core,'STRIPE_API_VERSION','plain_text')&&core.some(b=>b.name==='STRIPE_API_VERSION'&&typeof b.text==='string'&&b.text.trim().length>0)));
@@ -86,7 +109,9 @@ export function auditJussPayProduction(input={}){
   ]);
   const subscriptionConfigurationReady=!Object.entries(checks).some(([id,ok])=>!ok&&(id.startsWith('subscription_')||subscriptionDependencies.has(id)));
   const beautyConfigurationReady=!Object.entries(checks).some(([id,ok])=>!ok&&(/^(beauty_|private_receiver_|storefront_)/.test(id)));
-  return {schema:'jusspay/production-readiness@v1',readOnly:true,configurationReady:blockers.length===0,subscriptionConfigurationReady,beautyConfigurationReady,checks,blockers,billingStatusVerified:false,providerVerified:false,customerCheckoutVerified:false,supplierHandoffVerified:false,effectiveAuthorityVerified:false,taxPolicyVerified:false,liveChargingVerified:false};
+  const fcrConfigurationReady=!Object.entries(checks).some(([id,ok])=>!ok&&
+    (id.startsWith('fcr_entitlement_')||id.startsWith('subscription_')||subscriptionDependencies.has(id)));
+  return {schema:'jusspay/production-readiness@v1',readOnly:true,configurationReady:blockers.length===0,subscriptionConfigurationReady,beautyConfigurationReady,fcrConfigurationReady,checks,blockers,billingStatusVerified:false,providerVerified:false,customerCheckoutVerified:false,supplierHandoffVerified:false,effectiveAuthorityVerified:false,taxPolicyVerified:false,liveChargingVerified:false};
 }
 export async function fetchJussPayProduction({accountId,zoneId,token,fetchImpl=fetch}){
   if(!/^[a-f0-9]{32}$/i.test(accountId||'')||!/^[a-f0-9]{32}$/i.test(zoneId||'')||!token)throw Error('Missing read-only Cloudflare credentials and IDs');
