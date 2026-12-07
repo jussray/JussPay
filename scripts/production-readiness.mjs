@@ -26,7 +26,7 @@ const fcrCatalogAvailable=list=>{
   const entitlements=list.filter(x=>x?.name==='FCR_ENTITLEMENT_CODE');
   if(catalogs.length!==1||catalogs[0].type!=='plain_text'||
      entitlements.length!==1||entitlements[0].type!=='plain_text'||
-     !/^fcr\\.[a-z0-9_.-]{1,95}$/.test(entitlements[0].text||''))return false;
+     !/^fcr\.[a-z0-9_.-]{1,95}$/.test(entitlements[0].text||''))return false;
   try{
     const catalog=plans({APPROVED_PLANS:catalogs[0].text});
     const plan=catalog.fcr;
@@ -65,8 +65,8 @@ export function auditJussPayProduction(input={}){
   add('fcr_entitlement_catalog_unavailable',fcrCatalogAvailable(core));
   add('fcr_entitlement_bridge_disabled',flag(core,'FCR_ENTITLEMENT_BRIDGE_ENABLED'));
   add('fcr_entitlement_bridge_key_missing',cred(core,'FCR_ENTITLEMENT_BRIDGE_KEY'));
-  add('fcr_entitlement_issuer_missing',has(core,'FCR_ENTITLEMENT_ISSUER','plain_text')&&core.some(b=>b.name==='FCR_ENTITLEMENT_ISSUER'&&/^https:\\/\\/[a-z0-9-]+\\.supabase\\.co\\/auth\\/v1$/.test(b.text||'')));
-  add('fcr_entitlement_code_missing',has(core,'FCR_ENTITLEMENT_CODE','plain_text')&&core.some(b=>b.name==='FCR_ENTITLEMENT_CODE'&&/^fcr\\.[a-z0-9_.-]{1,95}$/.test(b.text||'')));
+  add('fcr_entitlement_issuer_missing',has(core,'FCR_ENTITLEMENT_ISSUER','plain_text')&&core.some(b=>b.name==='FCR_ENTITLEMENT_ISSUER'&&/^https:\/\/[a-z0-9-]+\.supabase\.co\/auth\/v1$/.test(b.text||'')));
+  add('fcr_entitlement_code_missing',has(core,'FCR_ENTITLEMENT_CODE','plain_text')&&core.some(b=>b.name==='FCR_ENTITLEMENT_CODE'&&/^fcr\.[a-z0-9_.-]{1,95}$/.test(b.text||'')));
   add('subscription_stripe_key_missing',cred(core,'STRIPE_SECRET_KEY'));
   add('subscription_webhook_key_missing',cred(core,'STRIPE_WEBHOOK_SECRET'));
   add('subscription_api_version_missing',cred(core,'STRIPE_API_VERSION')||(has(core,'STRIPE_API_VERSION','plain_text')&&core.some(b=>b.name==='STRIPE_API_VERSION'&&typeof b.text==='string'&&b.text.trim().length>0)));
