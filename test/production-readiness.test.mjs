@@ -8,7 +8,7 @@ const svc=(name,service)=>({name,type:'service',service});
 const durable=name=>({name,type:'durable_object_namespace'});
 const routes=['/health*','/webhook*','/portal*','/entitlements*','/jbh/*','/subscriptions/*','/truthweaver/*','/orders/*','/version*','/catalog*','/checkout*','/offer*'];
 function complete(){return {
-  core:[text('RELEASE_SHA','a'.repeat(40)),text('STRIPE_LIVE'),text('PAYMENTS_ENABLED'),text('LIVE_INTRODUCTORY_OFFERS_ENABLED'),text('APPROVED_REFUND_POLICY','account_hold'),text('APP_ORIGIN','https://jusspay.jussco.company'),text('APPROVED_PLANS',JSON.stringify({chief:{approved:true,priceId:'price_fixture',unitAmount:1000,currency:'usd',interval:'month',termsUrl:'https://merchant.example/terms',entitlements:['chief'],intro:sandboxIntro}})),secret('STRIPE_SECRET_KEY'),secret('STRIPE_WEBHOOK_SECRET'),secret('STRIPE_API_VERSION'),svc('AUTH','jusspay-auth'),durable('BILLING'),durable('JBH_ORDERS'),svc('JBH_PRIVATE_WORKER','jbh-private-payment-control'),text('JBH_STRIPE_LIVE'),text('JBH_ORDERS_ENABLED'),text('JBH_LIVE_CHARGES_APPROVED','false'),secret('JBH_FOUNDER_LIVE_APPROVAL'),secret('JBH_LIVE_EMERGENCY_STATE'),text('JBH_PERSISTENT_PRICES_ENABLED'),text('JBH_AUTOMATIC_TAX_ENABLED'),secret('JBH_CATALOG'),secret('JBH_STRIPE_PRICE_MAP'),secret('JBH_SHIPPING'),secret('JBH_VENDOR_SALES_AUTHORITY'),secret('JBH_STOREFRONT_KEY'),secret('JBH_OWNER_KEY'),secret('JBH_STRIPE_SECRET_KEY'),secret('JBH_STRIPE_WEBHOOK_SECRET'),secret('JBH_STRIPE_API_VERSION'),text('JBH_PRIVATE_LIVE_RECEIPTS_ENABLED'),secret('JBH_PRIVATE_LIVE_RECEIPT_SECRET')],
+  core:[text('RELEASE_SHA','a'.repeat(40)),text('STRIPE_LIVE'),text('PAYMENTS_ENABLED'),text('LIVE_INTRODUCTORY_OFFERS_ENABLED'),text('APPROVED_REFUND_POLICY','account_hold'),text('APP_ORIGIN','https://jusspay.jussco.company'),text('APPROVED_PLANS',JSON.stringify({chief:{approved:true,priceId:'price_fixture',unitAmount:1000,currency:'usd',interval:'month',termsUrl:'https://merchant.example/terms',entitlements:['chief'],intro:sandboxIntro},fcr:{approved:true,priceId:'price_fcr_fixture',unitAmount:1900,currency:'usd',interval:'month',termsUrl:'https://merchant.example/terms',entitlements:['fcr.member'],intro:sandboxIntro}})),text('FCR_ENTITLEMENT_BRIDGE_ENABLED'),secret('FCR_ENTITLEMENT_BRIDGE_KEY'),text('FCR_ENTITLEMENT_ISSUER','https://fcr-project.supabase.co/auth/v1'),text('FCR_ENTITLEMENT_CODE','fcr.member'),secret('STRIPE_SECRET_KEY'),secret('STRIPE_WEBHOOK_SECRET'),secret('STRIPE_API_VERSION'),svc('AUTH','jusspay-auth'),durable('BILLING'),durable('JBH_ORDERS'),svc('JBH_PRIVATE_WORKER','jbh-private-payment-control'),text('JBH_STRIPE_LIVE'),text('JBH_ORDERS_ENABLED'),text('JBH_LIVE_CHARGES_APPROVED','false'),secret('JBH_FOUNDER_LIVE_APPROVAL'),secret('JBH_LIVE_EMERGENCY_STATE'),text('JBH_PERSISTENT_PRICES_ENABLED'),text('JBH_AUTOMATIC_TAX_ENABLED'),secret('JBH_CATALOG'),secret('JBH_STRIPE_PRICE_MAP'),secret('JBH_SHIPPING'),secret('JBH_VENDOR_SALES_AUTHORITY'),secret('JBH_STOREFRONT_KEY'),secret('JBH_OWNER_KEY'),secret('JBH_STRIPE_SECRET_KEY'),secret('JBH_STRIPE_WEBHOOK_SECRET'),secret('JBH_STRIPE_API_VERSION'),text('JBH_PRIVATE_LIVE_RECEIPTS_ENABLED'),secret('JBH_PRIVATE_LIVE_RECEIPT_SECRET')],
   site:[svc('AUTH','jusspay-auth')],auth:[text('PROMPTOS_GOOGLE_CLIENT_ID','google-client-id')],
   receiver:[text('JBH_JUSSPAY_LIVE_RECEIPTS_ENABLED'),secret('JBH_JUSSPAY_LIVE_RECEIPT_SECRET'),secret('DATABASE_URL'),secret('JBH_LIVE_AUTHORITY_DATABASE_URL'),svc('JUSSPAY','jusspay')],
   storefront:[text('JBH_COMMERCE_PROVIDER','jusspay'),text('JBH_JUSSPAY_LIVE_ENABLED'),svc('JBH_JUSSPAY','jusspay'),secret('JBH_JUSSPAY_VARIANT_SKUS'),secret('JBH_JUSSPAY_STOREFRONT_KEY'),secret('JBH_STRIPE_APPROVED_OFFERS'),secret('JBH_STRIPE_COMMERCE_MODE')],
@@ -132,4 +132,28 @@ test('a configured live introductory offer counts while a separate full-price pl
   const r=auditJussPayProduction(v);
   assert.equal(r.subscriptionConfigurationReady,true);
   assert.equal(r.liveChargingVerified,false);
+});
+
+test('FCR paid-access readiness requires its exact live offer and dedicated bridge bindings',()=>{
+  const baseline=complete();
+  const ready=auditJussPayProduction(baseline);
+  assert.equal(ready.fcrConfigurationReady,true);
+  assert.equal(ready.liveChargingVerified,false);
+
+  const mutations=[
+    v=>{v.core=v.core.filter(b=>b.name!=='FCR_ENTITLEMENT_BRIDGE_ENABLED');},
+    v=>{v.core=v.core.filter(b=>b.name!=='FCR_ENTITLEMENT_BRIDGE_KEY');},
+    v=>{v.core=v.core.filter(b=>b.name!=='FCR_ENTITLEMENT_ISSUER');},
+    v=>{v.core=v.core.filter(b=>b.name!=='FCR_ENTITLEMENT_CODE');},
+    v=>{v.core=v.core.map(b=>b.name==='FCR_ENTITLEMENT_CODE'?text(b.name,'chief.member'):b);},
+    v=>{v.core=v.core.map(b=>b.name==='FCR_ENTITLEMENT_ISSUER'?text(b.name,'https://attacker.example/auth/v1'):b);},
+    v=>{v.core=v.core.map(b=>b.name==='APPROVED_PLANS'?text(b.name,JSON.stringify({chief:{approved:true,priceId:'price_fixture',unitAmount:1000,currency:'usd',interval:'month',termsUrl:'https://merchant.example/terms',entitlements:['chief'],intro:sandboxIntro}})):b);}
+  ];
+  for(const mutate of mutations){
+    const v=complete();
+    mutate(v);
+    const report=auditJussPayProduction(v);
+    assert.equal(report.fcrConfigurationReady,false);
+    assert.equal(report.liveChargingVerified,false);
+  }
 });
