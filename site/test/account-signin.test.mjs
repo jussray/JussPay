@@ -45,3 +45,26 @@ test('sign-in does not expose payment or write endpoints', async () => {
   assert.equal((await worker.fetch(request('/api/account/checkout',{method:'POST'}),config)).status,503);
   assert.equal((await worker.fetch(request('/account/session'),config)).status,401);
 });
+
+
+test('password recovery is reachable without enabling billing and keeps callback data out of HTML', async () => {
+  const page = await worker.fetch(request('/account'), config);
+  assert.match(await page.text(), /Forgot password/);
+  const reset = await worker.fetch(request('/account/reset?code=synthetic-one-time-code'), config);
+  assert.equal(reset.status, 200);
+  assert.equal(reset.headers.get('referrer-policy'), 'no-referrer');
+  const html = await reset.text();
+  assert.match(html, /Reset password/);
+  assert.doesNotMatch(html, /synthetic-one-time-code/);
+  assert.equal((await worker.fetch(request('/account/reset?next=https://external.example'),config)).status,404);
+  assert.equal((await worker.fetch(request('/account/reset',{method:'POST'}),config)).status,405);
+  assert.equal((await worker.fetch(request('/account/reset'),{})).status,404);
+  const script = await worker.fetch(request('/account/reset.js'), config);
+  assert.equal(script.status, 200);
+  const code = await script.text();
+  assert.doesNotThrow(() => new Function(code));
+  assert.match(code, /code_challenge/);
+  assert.match(code, /grant_type=pkce/);
+  assert.match(code, /code_verifier/);
+  assert.doesNotMatch(code, /\/api\/account\/checkout|\/account\/session/);
+});
