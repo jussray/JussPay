@@ -61,3 +61,26 @@ test('denies preview without exact reviewed scenery CSS, with duplicates, or wit
   ];
   for(const mutate of cases)assert.deepEqual(await verifyPublicHttpParity({previewUrl:preview,sha256,fetchImpl:mockFetch({mutate})}),{ok:false,reason:'html_digest_mismatch'});
 });
+
+
+test('reviewed production response and exact recovered responsive CSS are separately pinned',async()=>{
+  const {PRODUCTION_RESPONSIVE_CSS:css}=await import('../site/responsive-polish.mjs');
+  const source=html.replace('</head>','<style>body{color:black}</style></head>');
+  const live=source.replace('</style>',css+'</style>').replace('</body>','\n</body>');
+  const candidate=source.replace('</style>',css+'</style>').replace('</head>',sceneryStyle+'</head>');
+  const hash=x=>createHash('sha256').update(x).digest('hex');
+  const snapshot={schema:'jusspay/production-response@v1',hostname:'jusspay.jussco.company',versionId:'1b33bac9-1443-47ae-9b54-a9d8fda230c6',sourceSha256:hash(source),responseSha256:hash(live),responsiveCssSha256:hash(css)};
+  const run=async (change=x=>x,lock=snapshot)=>verifyPublicHttpParity({previewUrl:preview,sha256:hash(source),productionSnapshot:lock,fetchImpl:mockFetch({mutate:row=>{
+    if(row.path==='/'&&row.method==='GET')row={...row,body:row.host==='jusspay.jussco.company'?live:candidate};
+    return change(row);
+  }})});
+  assert.deepEqual(await run(),{ok:true,reason:null});
+  for(const change of [
+    row=>row.host==='jusspay.jussco.company'&&row.path==='/'&&row.method==='GET'?{...row,body:row.body+'unreviewed'}:row,
+    row=>row.host==='jusspay-public-qa.workers.dev'&&row.path==='/'&&row.method==='GET'?{...row,body:row.body.replace(css,'')}:row,
+    row=>row.host==='jusspay-public-qa.workers.dev'&&row.path==='/'&&row.method==='GET'?{...row,body:row.body.replace(css,css+css)}:row,
+    row=>row.host==='jusspay-public-qa.workers.dev'&&row.path==='/'&&row.method==='GET'?{...row,body:row.body+'<script>unexpected()</script>'}:row,
+    row=>row.status===404?{...row,headers:{...row.headers,'x-content-type-options':''}}:row
+  ])assert.equal((await run(change)).ok,false);
+  assert.equal((await run(x=>x,{...snapshot,responsiveCssSha256:'0'.repeat(64)})).ok,false);
+});
