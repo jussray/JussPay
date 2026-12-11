@@ -85,3 +85,15 @@ approval. Do not assume a staging preview exists until verified.
 `site/wrangler.staging.jsonc` uses a separate `jusspay-public-qa` Worker and the same source entrypoint and asset directory. It has no production routes, AUTH or billing service bindings, or identity-provider configuration; all sign-in flags are off. It is intended only for anonymous baseline visual/HTTP parity and does not establish customer login, founder MFA, or checkout proof.
 
 After exact-head tests and authorized staging deployment, run `npx --no-install wrangler deploy --config site/wrangler.staging.jsonc` only for this isolated target and verify its actual HTTPS origin before running the existing parity script. Do not add production service bindings to this target. Authentication-enabled preview needs a separate synthetic identity environment and a reviewed exact HTML delta contract; the baseline parity checker intentionally rejects the sign-in link. No parity check is waived. No staging deployment or live proof is implied by this configuration.
+
+Proposed GitHub staging path: create and verify a protected
+`jusspay-staging` environment **before** dispatch (main-only, independent
+reviewers, prevent self-review). Keep the dedicated staging deployment
+credential at that environment only, not at repository or organization
+scope. Set the approved staging account ID and exact QA Workers URL as
+environment variables. The manual workflow tests and dry-runs first, then
+deploys only the anonymous QA target and checks public parity. A QA deploy
+receipt does not verify production or live sign-in. Do not set auth or
+payment bindings on this target.
+
+Immediately before deployment, the staging workflow checks the live main ref with the short-lived GitHub token in a separate read-only step; neither checkout nor the Cloudflare deployment step retains that token. An inaccessible or changed ref blocks deployment.
