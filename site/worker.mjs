@@ -1,5 +1,6 @@
 import {handleBilling,publicAuthConfig,accessMode,accessAuthorization} from './billing.mjs';
 import {FULL_SCENE_CSS} from './scenery-fit.mjs';
+import {accountSigninConfig,serveAccountSignin} from './account-signin.mjs';
 // JussPay public presentation only. Never proxy checkout or private APIs.
 const HEADERS = Object.freeze({
   'x-content-type-options': 'nosniff',
@@ -40,6 +41,8 @@ export default {
     if(path==='/account/session')return accountSession(request,env);
     const enabled=env.SITE_BILLING_MODE==='sandbox'&&Boolean(env.BILLING_API)&&[undefined,'supabase','cloudflare-access'].includes(env.SITE_AUTH_MODE);
     if(path.startsWith('/api/account/'))return handleBilling(request,env);
+    const signinEnabled=env.SITE_ACCOUNT_SIGNIN_ENABLED==='true';
+    if(signinEnabled&&['/account','/account.js','/account/config'].includes(path))return serveAccountSignin(request,env,HEADERS);
     if(enabled&&['/account','/account.js'].includes(path)){
       if(!['GET','HEAD'].includes(request.method))return new Response(null,{status:405,headers:{allow:'GET, HEAD'}});
       const access=accessMode(env), config=publicAuthConfig(env);
@@ -69,7 +72,10 @@ export default {
       const writer=new HTMLRewriter().on('head',{element(el){
         el.append('<style id="full-scene-viewport-fit">'+FULL_SCENE_CSS+'</style>',{html:true});
       }});
-      if(enabled)writer.on('body',{element(el){
+      if(accountSigninConfig(env))writer.on('body',{element(el){
+        el.append('<a href="/account" style="position:fixed;z-index:9999;bottom:16px;right:16px;padding:12px 18px;background:#102b26;color:#ffe5a2;border:1px solid #c6a15b;border-radius:24px;font:600 14px system-ui;text-decoration:none">Sign in</a>',{html:true});
+      }});
+      else if(enabled&&!signinEnabled)writer.on('body',{element(el){
         el.append('<a href="/account" style="position:fixed;z-index:9999;bottom:16px;right:16px;padding:12px 18px;background:#102b26;color:#ffe5a2;border:1px solid #c6a15b;border-radius:24px;font:600 14px system-ui;text-decoration:none">Account &amp; billing (sandbox)</a>',{html:true});
       }});
       return writer.transform(response);
