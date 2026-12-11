@@ -84,3 +84,17 @@ checkout, webhook, independent release identity, and signed-in entitlement.
 
 - Preserve both parents: the account-offer review branch and the newer main Exact Match sandbox invoice guards. Exact Match stays test-key-only, independently mapped, and paused unless the sandbox checkout switch is enabled. The quote route must respect the same eligibility check. Preserve single-product coupons and atomic initial redemption receipts with paid-through evidence.
 - This is a source-only reconciliation for review; fresh exact-head hosted CI is required. Local repository execution was unavailable in this session. No provider credentials, payment switches, production deployment, or live payment changes are authorized.
+
+## 2026-12-11: protected anonymous staging workflow draft
+
+- Source baseline: `6bf7a9f1d1b1a23f82c621a9f2d7331dffb89752` (#81).
+  The exact-main staging asset bundle passed a credential-free Wrangler dry run.
+- The proposed workflow is manual, exact-main, and scoped to
+  `jusspay-public-qa`. The existing immutable public HTML comparison remains
+  unchanged. Authentication, payment, production routes, and production
+  credentials are excluded.
+- Before dispatch, land this workflow through review and verify the
+  `jusspay-staging` environment and its independent approval, staging-only
+  credential, account and expected Workers URL. Then verify the actual QA
+  deployment and anonymous visual/browser parity. This is not evidence of
+  authenticated staging or a production sign-in rollout.

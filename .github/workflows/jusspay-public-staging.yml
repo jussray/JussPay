@@ -1,0 +1,91 @@
+name: Deploy anonymous JussPay staging
+
+on:
+  workflow_dispatch:
+    inputs:
+      expected_sha:
+        description: Exact reviewed commit at the tip of main (40 lowercase hex digits)
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: jusspay-public-qa
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Require the selected SHA to match the main dispatch
+        env:
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+        run: |
+          set -euo pipefail
+          [[ "$EXPECTED_SHA" =~ ^[a-f0-9]{40}$ && "$EXPECTED_SHA" == "$GITHUB_SHA" ]]
+      - uses: jussray/founder-control-room/.github/actions/refresh-git-security@0a739664e85443fb79cfe58202e2eea6ce01d7ff
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - run: npm run check
+      - run: npm test
+
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    environment: jusspay-staging
+    steps:
+      - uses: jussray/founder-control-room/.github/actions/refresh-git-security@0a739664e85443fb79cfe58202e2eea6ce01d7ff
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Validate and bundle the anonymous QA Worker without credentials
+        env:
+          WRANGLER_SEND_METRICS: 'false'
+        run: |
+          set -euo pipefail
+          npm install --prefix "$RUNNER_TEMP/jusspay-qa-cli" --ignore-scripts --no-save --no-audit --no-fund wrangler@4.171.0
+          git diff --exit-code HEAD
+          node --test site/test/staging-config.test.mjs
+          "$RUNNER_TEMP/jusspay-qa-cli/node_modules/.bin/wrangler" deploy --dry-run --config site/wrangler.staging.jsonc --name jusspay-public-qa --outdir "$RUNNER_TEMP/jusspay-qa-bundle"
+      - name: Deploy only the anonymous QA Worker
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.JUSSPAY_STAGING_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.JUSSPAY_STAGING_DEPLOY_TOKEN }}
+          JUSSPAY_PUBLIC_PREVIEW_URL: ${{ vars.JUSSPAY_PUBLIC_PREVIEW_URL }}
+          WRANGLER_SEND_METRICS: 'false'
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$GITHUB_SHA"
+          test -n "$CLOUDFLARE_API_TOKEN"
+          [[ "$CLOUDFLARE_ACCOUNT_ID" =~ ^[a-f0-9]{32}$ ]]
+          [[ "$JUSSPAY_PUBLIC_PREVIEW_URL" =~ ^https://jusspay-public-qa\.[a-z0-9-]+\.workers\.dev/?$ ]]
+          "$RUNNER_TEMP/jusspay-qa-cli/node_modules/.bin/wrangler" deploy --config site/wrangler.staging.jsonc --name jusspay-public-qa | tee "$RUNNER_TEMP/jusspay-qa-deploy.log"
+          node --input-type=module -e '
+            import {readFileSync} from "node:fs";
+            const expected = new URL(process.env.JUSSPAY_PUBLIC_PREVIEW_URL).origin;
+            const urls = readFileSync(process.argv[1], "utf8").match(/https:\/\/jusspay-public-qa\.[a-z0-9-]+\.workers\.dev\b/g) ?? [];
+            if (!urls.includes(expected)) {
+              console.error("Staging origin not observed in deployment output; parity blocked.");
+              process.exitCode = 1;
+            }
+          ' "$RUNNER_TEMP/jusspay-qa-deploy.log"
+      - name: Check anonymous staging parity without credentials
+        env:
+          JUSSPAY_PUBLIC_PREVIEW_URL: ${{ vars.JUSSPAY_PUBLIC_PREVIEW_URL }}
+        run: node scripts/verify-public-http-parity.mjs
