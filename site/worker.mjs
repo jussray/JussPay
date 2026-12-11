@@ -81,6 +81,9 @@ export default {
       const writer=new HTMLRewriter().on('head',{element(el){
         el.append('<style id="full-scene-viewport-fit">'+FULL_SCENE_CSS+'</style>',{html:true});
       }});
+      writer.on('body',{element(el){
+        el.append('<footer aria-label="Legal information" style="position:relative;z-index:3;display:flex;flex-wrap:wrap;justify-content:center;gap:1rem;padding:1rem 1rem 4rem;background:#030e0c;color:#f4f2e9;font:14px system-ui"><span>Legal review drafts</span><a href="/terms" style="color:#e9c477;text-decoration:underline">Terms and conditions</a><a href="/privacy" style="color:#e9c477;text-decoration:underline">Privacy notice</a></footer>',{html:true});
+      }});
       if(enabled)writer.on('body',{element(el){
         el.append('<a href="/account" style="position:fixed;z-index:9999;bottom:16px;right:16px;padding:12px 18px;background:#102b26;color:#ffe5a2;border:1px solid #c6a15b;border-radius:24px;font:600 14px system-ui;text-decoration:none">Account &amp; billing (sandbox)</a>',{html:true});
       }});
