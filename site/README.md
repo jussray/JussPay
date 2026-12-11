@@ -62,15 +62,10 @@ JUSSPAY_PUBLIC_PREVIEW_URL=https://YOUR-STAGING-WORKER.workers.dev \
   node scripts/verify-public-http-parity.mjs
 ```
 
-For the full-scene fit candidate, the parity verifier permits **only one exact**
-`<style id="full-scene-viewport-fit">…</style>` injection containing the
-reviewed `FULL_SCENE_CSS` module. It strips exactly that byte-for-byte fragment
-from the staging response before comparing against the pinned production HTML
-digest. A missing, changed, duplicate, or additional HTML fragment still blocks
-release. This does not waive independent staging visual review or authentication
+For the responsive drift reconciliation candidate, the parity verifier pins the original asset HTML and the observed production HTTP response separately. The staging response must contain exactly one recovered responsive CSS suffix in the first primary style and exactly one reviewed `full-scene-viewport-fit` style. It removes only these exact byte-for-byte fragments before comparing against the original locked source. The production response is compared in full against its separate fingerprint; arbitrary provider markup is never normalized away. Missing, changed, duplicate, or additional content still blocks release. The new production-response lock requires independent review and provider-version readback before release. This does not waive independent staging visual review or authentication
 and payment boundaries.
 
-The script compares unauthenticated root HTML against the pinned live SHA-256,
+The script compares unauthenticated root HTML against the separate pinned source and production-response SHA-256 values,
 request status and headers, read-only account-session denial, HEAD requests and
 404 handling against production. It requires a valid, distinct HTTPS preview,
 fails closed on DNS errors or mismatches, and sends **no identity tokens or
