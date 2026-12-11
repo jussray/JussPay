@@ -1,5 +1,6 @@
 import {handleBilling,publicAuthConfig,accessMode,accessAuthorization} from './billing.mjs';
 import {FULL_SCENE_CSS} from './scenery-fit.mjs';
+import {PRODUCTION_RESPONSIVE_CSS} from './responsive-polish.mjs';
 import {accountSigninConfig,serveAccountSignin} from './account-signin.mjs';
 import {serveAccountReset} from './account-reset.mjs';
 // JussPay public presentation only. Never proxy checkout or private APIs.
@@ -58,7 +59,7 @@ export default {
       return new Response(request.method==='HEAD'?null:asset.body,{status:asset.status,headers});
     }
     if (path !== '/' && path !== '/index.html')
-      return new Response('Not Found', { status: 404, headers: { 'cache-control': 'no-store' } });
+      return new Response('Not Found', { status: 404, headers: HEADERS });
     if (request.method !== 'GET' && request.method !== 'HEAD')
       return new Response(null, { status: 405, headers: { allow: 'GET, HEAD' } });
     const indexUrl = new URL('/index.html', request.url);
@@ -71,7 +72,11 @@ export default {
       headers
     });
     if(request.method==='GET'&&response.ok&&typeof HTMLRewriter!=='undefined'){
-      const writer=new HTMLRewriter().on('head',{element(el){
+      // Preserve the live primary-style suffix before applying the separately reviewed fit.
+      let primaryStyleSeen=false;
+      const writer=new HTMLRewriter().on('head > style',{element(el){
+        if(!primaryStyleSeen){primaryStyleSeen=true;el.append(PRODUCTION_RESPONSIVE_CSS,{html:true});}
+      }}).on('head',{element(el){
         el.append('<style id="full-scene-viewport-fit">'+FULL_SCENE_CSS+'</style>',{html:true});
       }});
       if(accountSigninConfig(env))writer.on('body',{element(el){
