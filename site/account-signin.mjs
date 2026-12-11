@@ -34,7 +34,7 @@ button:disabled{opacity:.55;cursor:not-allowed}
 <label>Email<input name="email" type="email" required autocomplete="username"></label>
 <label>Password<input name="password" type="password" required autocomplete="current-password"></label>
 <button id="signin" type="submit" disabled>Sign in</button>
-</form></section>
+</form><p><a href="/account/reset">Forgot password?</a></p></section>
 <section id="account" hidden><h2>Verified account</h2><p id="role"></p>
 <button id="logout" type="button">Sign out</button></section>
 <p>Payments and subscriptions are not available from this sign-in page.</p>
