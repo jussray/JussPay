@@ -92,3 +92,34 @@ receipt does not verify production or live sign-in. Do not set auth or
 payment bindings on this target.
 
 Immediately before deployment, the staging workflow checks the live main ref with the short-lived GitHub token in a separate read-only step; neither checkout nor the Cloudflare deployment step retains that token. An inaccessible or changed ref blocks deployment.
+
+## Additive public release witness (review-only)
+
+Repeated anonymous requests can return different edge-decorated HTML bytes for
+the same reviewed Worker version. The public Worker can supply the digest of its
+actual rendered root response **before** provider decoration, together with a
+build-stamped full commit via `PUBLIC_RELEASE_SHA`. The witness is absent
+unless that stamp is present, and is not authorization, a payment status, or a
+replacement for the existing raw parity gate. This change does not configure
+that stamp on any Worker or enable authentication or billing.
+
+An approved release reviewer can run the separate read-only witness check with
+`CF_ACCOUNT_ID`, `CF_ZONE_ID`, and `CF_READ_TOKEN` supplied by the existing
+protected review environment (use scoped Zone/Worker read access only):
+
+```sh
+node scripts/verify-public-release-witness.mjs /path/to/reviewed-witness.json
+```
+
+The reviewed receipt must have schema `jusspay/public-worker-witness@v1`,
+hostname field `host`, public Worker field `service`, provider `versionId`,
+full Git `commit`, and `bodySha256` for the reviewed pre-edge rendered body.
+Derive that digest from the independently reviewed, exact-release candidate,
+not from an arbitrary production response or an edge annotation. Before and
+after anonymous GET/HEAD/session/404 checks, the verifier requires the
+production wildcard route and one matching stamped version at 100% traffic.
+An older Worker without the stamp, a moved version, production auth behavior
+drift, or unreadable provider evidence fails closed. Keep staging body parity,
+visual QA, source lock, and existing raw HTTP parity separately enforced until a
+subsequent explicitly reviewed release-lane change. Do not commit credentials or
+instruct anyone to paste them into a PR.
