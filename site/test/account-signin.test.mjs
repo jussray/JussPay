@@ -68,3 +68,29 @@ test('password recovery is reachable without enabling billing and keeps callback
   assert.match(code, /code_verifier/);
   assert.doesNotMatch(code, /\/api\/account\/checkout|\/account\/session/);
 });
+
+test('social providers are independently opted in and use the same protected account session', async () => {
+  const enabled={...config,SITE_GOOGLE_SIGNIN_ENABLED:'true',SITE_APPLE_SIGNIN_ENABLED:'true'};
+  const cfg=await worker.fetch(request('/account/config'),enabled);
+  assert.deepEqual((await cfg.json()).providers,['google','apple']);
+  const google=await worker.fetch(request('/account/config'),{...config,SITE_GOOGLE_SIGNIN_ENABLED:'true'});
+  assert.deepEqual((await google.json()).providers,['google']);
+  const page=await worker.fetch(request('/account?code=synthetic-oauth-code'),enabled);
+  assert.equal(page.status,200);
+  assert.equal(page.headers.get('referrer-policy'),'no-referrer');
+  const html=await page.text();
+  assert.match(html,/Sign in with Apple/);
+  assert.match(html,/Sign in with Google/);
+  assert.doesNotMatch(html,/synthetic-oauth-code/);
+  assert.equal((await worker.fetch(request('/account?code=synthetic-oauth-code'),config)).status,404);
+  for(const query of ['next=https://external.example','code=a&code=b','access_token=abc']) {
+    assert.equal((await worker.fetch(request('/account?'+query),enabled)).status,404);
+  }
+  const js=await (await worker.fetch(request('/account.js'),enabled)).text();
+  assert.doesNotThrow(()=>new Function(js));
+  assert.match(js,/code_challenge_method/);
+  assert.match(js,/grant_type=pkce/);
+  assert.match(js,/\/account\/session/);
+  assert.equal((await worker.fetch(request('/account/session'),enabled)).status,401);
+  assert.equal((await worker.fetch(request('/api/account/checkout',{method:'POST'}),enabled)).status,503);
+});
