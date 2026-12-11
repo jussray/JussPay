@@ -12,7 +12,11 @@ test('staging deploy requires manual exact-main checks and a separate protected 
   assert.match(source,/"\$EXPECTED_SHA" == "\$GITHUB_SHA"/);
   assert.match(source,/^    needs: verify$/m);
   assert.match(source,/^    environment: jusspay-staging$/m);
-  assert.match(source,/git ls-remote origin refs\/heads\/main/);
+  assert.doesNotMatch(source,/git ls-remote/);
+  const read=between('Verify the live main SHA with GitHub read access','Deploy only the anonymous QA Worker');
+  assert.match(read,/GH_TOKEN:.*github\.token/);
+  assert.match(read,/node scripts\/verify-staging-main\.mjs/);
+  assert.doesNotMatch(read,/CLOUDFLARE_API_TOKEN|JUSSPAY_STAGING_DEPLOY_TOKEN/);
 });
 test('build and parity steps have no cloud token; only staging deployment uses it',()=>{
   const build=between('Validate and bundle the anonymous QA Worker without credentials','Deploy only the anonymous QA Worker');

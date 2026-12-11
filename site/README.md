@@ -95,3 +95,5 @@ environment variables. The manual workflow tests and dry-runs first, then
 deploys only the anonymous QA target and checks public parity. A QA deploy
 receipt does not verify production or live sign-in. Do not set auth or
 payment bindings on this target.
+
+Immediately before deployment, the staging workflow checks the live main ref with the short-lived GitHub token in a separate read-only step; neither checkout nor the Cloudflare deployment step retains that token. An inaccessible or changed ref blocks deployment.
