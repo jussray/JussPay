@@ -78,3 +78,10 @@ payments**. The `npm run site:deploy:safe` command enforces both the HTML lock
 and this preview gate before attempting any production deployment. Passing
 HTTP parity is not a substitute for browser/visual QA and authorized release
 approval. Do not assume a staging preview exists until verified.
+
+
+### Anonymous staging target
+
+`site/wrangler.staging.jsonc` uses a separate `jusspay-public-qa` Worker and the same source entrypoint and asset directory. It has no production routes, AUTH or billing service bindings, or identity-provider configuration; all sign-in flags are off. It is intended only for anonymous baseline visual/HTTP parity and does not establish customer login, founder MFA, or checkout proof.
+
+After exact-head tests and authorized staging deployment, run `npx --no-install wrangler deploy --config site/wrangler.staging.jsonc` only for this isolated target and verify its actual HTTPS origin before running the existing parity script. Do not add production service bindings to this target. Authentication-enabled preview needs a separate synthetic identity environment and a reviewed exact HTML delta contract; the baseline parity checker intentionally rejects the sign-in link. No parity check is waived. No staging deployment or live proof is implied by this configuration.
