@@ -8,7 +8,10 @@ export function accountSigninConfig(env) {
     if (u.origin !== env.SUPABASE_URL ||
         !/^https:\/\/[a-z0-9-]+\.supabase\.co$/.test(u.origin) ||
         typeof key !== 'string' || !/^sb_publishable_[A-Za-z0-9_-]+$/.test(key)) return null;
-    return {url: u.origin, key};
+    const providers = [];
+    if(env.SITE_GOOGLE_SIGNIN_ENABLED === 'true') providers.push('google');
+    if(env.SITE_APPLE_SIGNIN_ENABLED === 'true') providers.push('apple');
+    return {url: u.origin, key, ...(providers.length ? {providers} : {})};
   } catch { return null; }
 }
 
@@ -34,7 +37,9 @@ button:disabled{opacity:.55;cursor:not-allowed}
 <label>Email<input name="email" type="email" required autocomplete="username"></label>
 <label>Password<input name="password" type="password" required autocomplete="current-password"></label>
 <button id="signin" type="submit" disabled>Sign in</button>
-</form><p><a href="/account/reset">Forgot password?</a></p></section>
+</form><p><a href="/account/reset">Forgot password?</a></p>
+<div id="social" hidden><button id="google" type="button" hidden disabled>Sign in with Google</button>
+<button id="apple" type="button" hidden disabled>Sign in with Apple</button></div></section>
 <section id="account" hidden><h2>Verified account</h2><p id="role"></p>
 <button id="logout" type="button">Sign out</button></section>
 <p>Payments and subscriptions are not available from this sign-in page.</p>
@@ -43,27 +48,30 @@ button:disabled{opacity:.55;cursor:not-allowed}
 const SCRIPT = `'use strict';
 const $=id=>document.getElementById(id);
 let config=null,token=null,busy=false,expiryTimer=null;
+const oauthKey='jusspay.oauth.pkce.v1';
+const callback=new URL(location.href);
+const callbackCode=callback.searchParams.get('code');
+const callbackFailed=callback.searchParams.has('error')||callback.searchParams.has('error_code')||Boolean(callback.hash);
+if(callback.search||callback.hash)history.replaceState(null,'',location.pathname);
+function enabledProviders(){return ['google','apple'].filter(p=>Array.isArray(config?.providers)&&config.providers.includes(p));}
+function encode(bytes){return btoa(String.fromCharCode(...bytes)).replaceAll('+','-').replaceAll('/','_').replaceAll('=','');}
 const status=message=>{$('status').textContent=message;};
 function clearSession(){
   clearTimeout(expiryTimer);expiryTimer=null;token=null;
   $('account').hidden=true;$('auth').hidden=false;$('role').textContent='';
 }
-function controls(value){busy=value;$('signin').disabled=value||!config;$('logout').disabled=value;}
+function controls(value){
+  busy=value;$('signin').disabled=value||!config;$('logout').disabled=value;
+  const providers=enabledProviders();
+  $('social').hidden=!providers.length;
+  for(const p of ['google','apple']){$(p).hidden=!providers.includes(p);$(p).disabled=value||!providers.includes(p);}
+}
 async function providerLogout(value){
   if(!value||!config)return;
   try{await fetch(config.url+'/auth/v1/logout?scope=local',{method:'POST',
     headers:{apikey:config.key,authorization:'Bearer '+value},credentials:'omit',redirect:'error',cache:'no-store'});}catch{}
 }
-$('login').addEventListener('submit',async event=>{
-  event.preventDefault();if(!config||busy||token)return;
-  const form=event.currentTarget;controls(true);status('Signing in…');
-  try{
-    const response=await fetch(config.url+'/auth/v1/token?grant_type=password',{
-      method:'POST',headers:{apikey:config.key,'content-type':'application/json'},
-      body:JSON.stringify({email:form.elements.email.value.trim(),password:form.elements.password.value}),
-      credentials:'omit',redirect:'error',cache:'no-store'});
-    if(!response.ok)throw new Error('Sign-in failed. Check your credentials and email confirmation.');
-    const result=await response.json();
+async function acceptSession(result){
     if(typeof result.access_token!=='string'||result.access_token.length>8185||
       !/^[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+$/.test(result.access_token))
       throw new Error('Sign-in could not be verified.');
@@ -81,6 +89,45 @@ $('login').addEventListener('submit',async event=>{
       Math.min(result.expires_in*1000,3600000));
     $('role').textContent=identity.role==='founder'?'Verified founder':'Verified customer';
     $('auth').hidden=true;$('account').hidden=false;status('Signed in successfully.');
+}
+async function exchangeOAuth(code){
+  const raw=sessionStorage.getItem(oauthKey);
+  sessionStorage.removeItem(oauthKey);
+  const pending=JSON.parse(raw||'null');
+  if(!pending||!enabledProviders().includes(pending.provider)||pending.origin!==config.url||
+     typeof pending.verifier!=='string'||pending.verifier.length!==43||!Number.isFinite(pending.at)||
+     Date.now()-pending.at>600000||Date.now()<pending.at)throw Error('Sign-in could not be verified. Start again.');
+  const response=await fetch(config.url+'/auth/v1/token?grant_type=pkce',{
+    method:'POST',headers:{apikey:config.key,'content-type':'application/json'},
+    body:JSON.stringify({auth_code:code,code_verifier:pending.verifier}),
+    credentials:'omit',redirect:'error',cache:'no-store'});
+  if(!response.ok)throw Error('Sign-in could not be verified. Start again.');
+  await acceptSession(await response.json());
+}
+async function beginOAuth(provider){
+  if(busy||token||!enabledProviders().includes(provider))return;
+  controls(true);status('Opening secure sign-in…');
+  try{
+    const verifier=encode(crypto.getRandomValues(new Uint8Array(32)));
+    const challenge=encode(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(verifier))));
+    sessionStorage.setItem(oauthKey,JSON.stringify({provider,origin:config.url,verifier,at:Date.now()}));
+    const url=new URL(config.url+'/auth/v1/authorize');
+    url.search=new URLSearchParams({provider,redirect_to:location.origin+'/account',code_challenge:challenge,code_challenge_method:'s256'}).toString();
+    location.assign(url.href);
+  }catch{try{sessionStorage.removeItem(oauthKey);}catch{}status('Sign-in unavailable. Please try again.');controls(false);}
+}
+for(const provider of ['google','apple'])$(provider).addEventListener('click',()=>beginOAuth(provider));
+$('login').addEventListener('submit',async event=>{
+  event.preventDefault();if(!config||busy||token)return;
+  const form=event.currentTarget;controls(true);status('Signing in…');
+  try{
+    const response=await fetch(config.url+'/auth/v1/token?grant_type=password',{
+      method:'POST',headers:{apikey:config.key,'content-type':'application/json'},
+      body:JSON.stringify({email:form.elements.email.value.trim(),password:form.elements.password.value}),
+      credentials:'omit',redirect:'error',cache:'no-store'});
+    if(!response.ok)throw new Error('Sign-in failed. Check your credentials and email confirmation.');
+    const result=await response.json();
+    await acceptSession(result);
   }catch(error){const previous=token;clearSession();void providerLogout(previous);
     status(error instanceof Error&&/^(Sign-in failed|Sign-in could|Additional account|Account verification|Invalid session)/.test(error.message)?error.message:'Sign-in unavailable. Please try again.');
   }finally{form.elements.password.value='';controls(false);}
@@ -96,7 +143,14 @@ $('logout').addEventListener('click',async()=>{
     const value=await response.json();
     if(!/^https:\\/\\/[a-z0-9-]+\\.supabase\\.co$/.test(value.url)||
        !/^sb_publishable_[A-Za-z0-9_-]+$/.test(value.key))throw new Error();
-    config=value;status('Sign in to continue.');controls(false);
+    config=value;
+    if(callbackFailed){sessionStorage.removeItem(oauthKey);status('Sign-in could not be verified. Start again.');controls(false);return;}
+    if(callbackCode){
+      controls(true);status('Verifying account…');
+      try{await exchangeOAuth(callbackCode);}
+      catch(error){const previous=token;clearSession();void providerLogout(previous);status(error instanceof Error&&/^(Sign-in could|Additional account|Account verification|Invalid session)/.test(error.message)?error.message:'Sign-in could not be verified. Start again.');}
+      finally{controls(false);}
+    }else{status('Sign in to continue.');controls(false);}
   }catch{status('Sign-in is temporarily unavailable.');}
 })();`;
 
@@ -105,11 +159,20 @@ export function serveAccountSignin(request,env,baseHeaders) {
   const headers=new Headers(baseHeaders);
   headers.set('x-robots-tag','noindex');
   headers.set('cache-control','no-store');
-  if(url.search)return new Response('Not Found',{status:404,headers});
+  headers.set('referrer-policy','no-referrer');
+  const config=accountSigninConfig(env);
+  if(url.search){
+    const params=url.searchParams;
+    const allowed=new Set(['code','sb_flow_id','error','error_code','error_description']);
+    const keys=[...params.keys()];
+    const hasCode=params.has('code'),hasError=params.has('error')||params.has('error_code');
+    if(path!=='/account'||!config?.providers?.length||hasCode===hasError||
+      keys.some(k=>!allowed.has(k)||params.getAll(k).length!==1||!params.get(k)||params.get(k).length>2048))
+      return new Response('Not Found',{status:404,headers});
+  }
   if(!['GET','HEAD'].includes(request.method)){
     headers.set('allow','GET, HEAD');return new Response(null,{status:405,headers});
   }
-  const config=accountSigninConfig(env);
   if(!config)return new Response(request.method==='HEAD'?null:'Sign-in unavailable',{status:503,headers});
   headers.set('content-security-policy',"default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self' "+config.url+"; form-action 'none'; base-uri 'none'; frame-ancestors 'none'");
   let body;
