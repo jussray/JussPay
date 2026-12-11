@@ -52,10 +52,11 @@ export default {
       headers.set('content-security-policy',"default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self'"+(config?' '+config.url:'')+"; form-action 'none'; base-uri 'none'; frame-ancestors 'none'");
       return new Response(request.method==='HEAD'?null:asset.body,{status:asset.status,headers});
     }
-    if (path === '/terms' || path === '/terms.html') {
+    if (['/terms', '/terms.html', '/privacy', '/privacy.html'].includes(path)) {
       if (!['GET', 'HEAD'].includes(request.method))
         return new Response(null, {status:405, headers:{allow:'GET, HEAD'}});
-      const asset = await env.ASSETS.fetch(new Request(new URL('/terms.html',request.url),{method:'GET'}));
+      const legalAsset = path.startsWith('/privacy') ? '/privacy.html' : '/terms.html';
+      const asset = await env.ASSETS.fetch(new Request(new URL(legalAsset,request.url),{method:'GET'}));
       const headers = new Headers(asset.headers);
       for (const [key,value] of Object.entries(HEADERS)) headers.set(key,value);
       headers.set('content-type','text/html; charset=utf-8');
