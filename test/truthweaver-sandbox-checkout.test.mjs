@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import worker from '../src/worker.mjs';
 
 const key='tw-sandbox-fixture-'+ 'x'.repeat(40);
+const deepDiveOrigin='https://truthweaver-sandbox.jussco.company';
 const account='acct_1U4xNyRs4gw4sfJH';
 const claim={offerKey:'snapshot',userId:'11111111-1111-4111-8111-111111111111',
   analysisId:'22222222-2222-4222-8222-222222222222',claimNonce:'a'.repeat(43)};
@@ -12,6 +13,7 @@ function fixture(patch={},acct={id:account,charges_enabled:true}){
  const calls=[];
  const env={STRIPE_LIVE:'false',TW_SANDBOX_CHECKOUT_ENABLED:'true',TW_SANDBOX_CHECKOUT_SERVICE_KEY:key,
    TW_SANDBOX_STRIPE_KEY:'rk_test_fixture',TW_STRIPE_API_VERSION:'fixture',
+   TW_DEEP_DIVE_SANDBOX_RETURN_ORIGIN:deepDiveOrigin,
    STRIPE_FETCH:async(url,init)=>{calls.push({path:new URL(url).pathname,...init});return Response.json(calls.at(-1).path==='/v1/account'?acct:{...session,...patch});}};
  const request=(body=claim,auth=key)=>new Request('https://pay.example/truthweaver/sandbox/checkout',{method:'POST',
    headers:{'x-tw-sandbox-checkout-key':auth,'content-type':'application/json'},body:JSON.stringify(body)});
@@ -67,6 +69,8 @@ test('sandbox Deep Dive only uses its server-owned SKU, inclusive $29 and stable
  const a=h.calls[1],b=h.calls[3];
  assert.equal(a.method,'POST');
  assert.equal(a.body.get('metadata[offerKey]'),'deepDive');
+ assert.equal(a.body.get('success_url'),deepDiveOrigin+'/fulfillment');
+ assert.equal(a.body.get('cancel_url'),deepDiveOrigin+'/shop');
  assert.equal(a.body.get('metadata[sku]'),'TW-DEEPDIVE-ONE');
  assert.equal(a.body.get('line_items[0][price_data][unit_amount]'),'2900');
  assert.equal(a.body.get('line_items[0][price_data][tax_behavior]'),'inclusive');
@@ -89,4 +93,17 @@ test('Deep Dive rejects price injection, other offers, and wrong amount or live 
   const h=fixture(patch);
   assert.equal((await worker.fetch(h.request(body),h.env)).status,502);
  }
+});
+
+test('Deep Dive rejects missing, live, or lookalike return origins before contacting Stripe',async()=>{
+ const h=fixture({amount_subtotal:2900,amount_total:2900});
+ const body={...claim,offerKey:'deepDive'};
+ for(const origin of [undefined,'https://truthweaver.jussco.company',
+                      deepDiveOrigin+'.example.net',deepDiveOrigin+'/shop',
+                      'http://truthweaver-sandbox.jussco.company']){
+  const r=await worker.fetch(h.request(body),{...h.env,TW_DEEP_DIVE_SANDBOX_RETURN_ORIGIN:origin});
+  assert.equal(r.status,503);
+  assert.equal((await r.json()).error,'sandbox_return_origin_unavailable');
+ }
+ assert.equal(h.calls.length,0);
 });

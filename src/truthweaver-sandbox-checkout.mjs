@@ -11,7 +11,8 @@ const sandboxOffers=Object.freeze({
   snapshot:Object.freeze({sku:'TW-SNAPSHOT-ONE',amount:1000,name:'TruthWeaver Notice Snapshot (sandbox)'}),
   deepDive:Object.freeze({sku:'TW-DEEPDIVE-ONE',amount:2900,name:'TruthWeaver Notice Deep Dive (sandbox)'})
 });
-const origin='https://truthweaver.jussco.company';
+const legacySnapshotOrigin='https://truthweaver.jussco.company';
+const deepDiveSandboxOrigin='https://truthweaver-sandbox.jussco.company';
 
 export async function handleTruthWeaverSandboxCheckout(request,env){
   if(request.method!=='POST')return json({error:'method_not_allowed'},405);
@@ -33,12 +34,17 @@ export async function handleTruthWeaverSandboxCheckout(request,env){
     fail(400,'invalid_checkout_claim');
 
   const offer=sandboxOffers[data.offerKey];
+  // Deep Dive must not return a sandbox customer to a live account or report route.
+  const deepDive=data.offerKey==='deepDive';
+  if(deepDive&&env.TW_DEEP_DIVE_SANDBOX_RETURN_ORIGIN!==deepDiveSandboxOrigin)
+    fail(503,'sandbox_return_origin_unavailable');
+  const returnOrigin=deepDive?deepDiveSandboxOrigin:legacySnapshotOrigin;
   const provider={STRIPE_SECRET_KEY:env.TW_SANDBOX_STRIPE_KEY,STRIPE_API_VERSION:env.TW_STRIPE_API_VERSION,STRIPE_FETCH:env.STRIPE_FETCH};
   const account=await stripe(provider,'account');
   if(account.id!==sandboxAccount||account.charges_enabled!==true)fail(503,'sandbox_merchant_not_ready');
   const created=await stripe(provider,'checkout/sessions','POST',{
     mode:'payment', 'payment_method_types[0]':'card','automatic_tax[enabled]':'true',
-    success_url:origin+'/fulfillment',cancel_url:origin+'/shop',
+    success_url:returnOrigin+'/fulfillment',cancel_url:returnOrigin+'/shop',
     'line_items[0][price_data][currency]':'usd','line_items[0][price_data][unit_amount]':String(offer.amount),
     'line_items[0][price_data][tax_behavior]':'inclusive','line_items[0][quantity]':'1',
     'line_items[0][price_data][product_data][name]':offer.name,
