@@ -67,7 +67,7 @@ const mockProvider = (changed = {}) => cloudflareReader({accountId, zoneId, toke
     else if (url.pathname.endsWith('/'+service+'/versions/'+versionId)) result = changed.version ?? {id: versionId,
       resources: {bindings: [{name: 'PUBLIC_RELEASE_SHA', type: 'plain_text', text: commit}]}};
     else assert.fail('unexpected provider query');
-    return Response.json({success: true, result});
+    return changed.body?.(url) ?? Response.json({success: true, result});
   }});
 
 test('provider reader rejects alternate root routes, wrong zone ownership and missing stamps', async () => {
@@ -89,7 +89,7 @@ const mockPublic = (changed = {}) => publicRouteReader({fetchImpl: async (url, o
     const body = options.method === 'HEAD' ? null : rawBody + (changed.edgeDecoration ?? '');
     response = new Response(body, {headers});
   } else if (url.pathname === '/account/session') {
-    response = Response.json({error: 'authentication_required'}, {status: 401});
+    response = changed.session ?? Response.json({error: 'authentication_required'}, {status: 401});
   } else {
     response = new Response('Not Found', {status: 404, headers});
   }
@@ -108,4 +108,51 @@ test('over-limit response remains intact but cannot assert a digest', async () =
   assert.equal(response.headers.has(BODY_HEADER), false);
   assert.equal(response.headers.has(COMMIT_HEADER), false);
   assert.deepEqual(new Uint8Array(await response.arrayBuffer()), body);
+});
+
+test('all witness paths must stay with the reviewed provider service', async () => {
+  const canonical = {pattern: host+'/*', script: service};
+  for (const policy of [
+    {pattern: host+'/account/session', script: 'another-service'},
+    {pattern: 'https://'+host+'/account/*'},
+    {pattern: '*.jussco.company/__jusspay_preview_probe_not_found__', script: 'another-service'},
+  ]) {
+    assert.equal(await mockProvider({routes: [canonical, policy]})(), null);
+  }
+  const unrelated = [
+    {pattern: host+'/checkout*', script: 'checkout-service'},
+    {pattern: host+'/Account/*', script: 'other-service'},
+    {pattern: 'http://'+host+'/account/*', script: 'other-service'},
+    {pattern: 'other.jussco.company/*', script: 'other-service'},
+    {pattern: host+'/account/*', script: service},
+  ];
+  assert.deepEqual(await mockProvider({routes: [canonical, ...unrelated]})(), provider);
+});
+
+function streamedJson(document, status, onCancel) {
+  const encoded = new TextEncoder().encode(JSON.stringify(document));
+  let offset = 0;
+  return new Response(new ReadableStream({
+    pull(controller) {
+      if (offset === encoded.length) { controller.close(); return; }
+      const end = Math.min(encoded.length, offset + 4096);
+      controller.enqueue(encoded.subarray(offset, end));
+      offset = end;
+    },
+    cancel() { onCancel?.(); },
+  }), {status, headers: {'content-type': 'application/json'}});
+}
+
+test('public and provider JSON readers enforce bounded reads and cancel on overflow', async () => {
+  const session = extra => ({error: 'authentication_required', description: 'é'.repeat(extra)});
+  assert.deepEqual(await mockPublic({session: streamedJson(session(1200), 401)})(), publicRoute);
+  let sessionCancelled = false;
+  await assert.rejects(mockPublic({session: streamedJson(session(18000), 401,
+    () => { sessionCancelled = true; })}), /JSON byte limit exceeded/);
+  assert.equal(sessionCancelled, true);
+  let providerCancelled = false;
+  await assert.rejects(mockProvider({body: () => streamedJson({success: true, result: {
+    metadata: 'a'.repeat(2 * 1024 * 1024 + 16384),
+  }}, 200, () => { providerCancelled = true; })})(), /JSON byte limit exceeded/);
+  assert.equal(providerCancelled, true);
 });

@@ -13,6 +13,54 @@ const isAccountOrZone = value => typeof value === 'string' && /^[0-9a-f]{32}$/.t
 const escapePath = encodeURIComponent;
 const timeout = () => AbortSignal.timeout(9000);
 
+const ROOT_PATH = '/';
+const SESSION_PATH = '/account/session';
+const NOT_FOUND_PATH = '/__jusspay_preview_probe_not_found__';
+const PROBE_PATHS = [ROOT_PATH, SESSION_PATH, NOT_FOUND_PATH];
+const PROVIDER_JSON_LIMIT = 2 * 1024 * 1024;
+const SESSION_JSON_LIMIT = 16 * 1024;
+
+// Be conservative about alternate routing: an unclassified rule is not
+// evidence of ownership. Host matching is case-insensitive for new routes;
+// for legacy routes, treating case variants as possible overlap is safer.
+function mayCoverProbe(pattern) {
+  const route = /^(?:(https?):\/\/)?(\*?[a-z0-9.-]+)(\/[^?#\s]*)?$/i.exec(pattern);
+  if (!route) return true;
+  const [, scheme, hostPattern, routePath = '/'] = route;
+  if (scheme?.toLowerCase() === 'http') return false;
+  const host = hostPattern.toLowerCase();
+  if (host.startsWith('*') ? !HOST.endsWith(host.slice(1)) : HOST !== host) return false;
+  // Fail on ambiguous syntax for this host instead of assuming that
+  // Cloudflare normalization behaves exactly like a local URL parser.
+  const prefix = routePath.endsWith('*') ? routePath.slice(0, -1) : routePath;
+  if (prefix.includes('//') || prefix.includes('\\') || /[%*]/.test(prefix) || /\/\.{1,2}(?:\/|$)/.test(prefix)) return true;
+  return routePath.endsWith('*') ? PROBE_PATHS.some(path => path.startsWith(prefix)) :
+    PROBE_PATHS.includes(prefix);
+}
+
+async function readBoundedJson(response, limit) {
+  if (!response.body) throw Error('JSON body missing');
+  const reader = response.body.getReader();
+  const chunks = [];
+  let bytes = 0;
+  try {
+    for (;;) {
+      const {done, value} = await reader.read();
+      if (done) break;
+      bytes += value.byteLength;
+      if (bytes > limit) throw Error('JSON byte limit exceeded');
+      chunks.push(value);
+    }
+    const all = new Uint8Array(bytes);
+    let offset = 0;
+    for (const chunk of chunks) { all.set(chunk, offset); offset += chunk.byteLength; }
+    return JSON.parse(new TextDecoder('utf-8', {fatal: true}).decode(all));
+  } finally {
+    void reader.cancel().catch(() => {});
+    reader.releaseLock();
+  }
+}
+
 function approved(expected) {
   return expected?.schema === 'jusspay/public-worker-witness@v1' && expected.host === HOST &&
     expected.service === SERVICE && isVersion(expected.versionId) &&
@@ -49,7 +97,7 @@ export function cloudflareReader({accountId, zoneId, token, fetchImpl = fetch} =
         method: 'GET', redirect: 'error', signal: timeout(), headers: {authorization: 'Bearer ' + token}
       });
       if (!res.ok) throw Error('provider read failed');
-      const json = await res.json();
+      const json = await readBoundedJson(res, PROVIDER_JSON_LIMIT);
       if (json?.success !== true) throw Error('provider read not confirmed');
       return json.result;
     };
@@ -62,9 +110,8 @@ export function cloudflareReader({accountId, zoneId, token, fetchImpl = fetch} =
     if (!Array.isArray(rows) || rows.some(r => typeof r?.pattern !== 'string')) return null;
     const target = HOST + '/*';
     const matches = rows.filter(r => r.pattern.toLowerCase() === target);
-    const aliases = new Set([HOST, HOST+'/', HOST+'*', 'https://'+HOST, 'https://'+HOST+'/', 'https://'+target]);
     if (matches.length !== 1 || matches[0].script !== SERVICE ||
-        rows.some(r => aliases.has(r.pattern.toLowerCase()))) return null;
+        rows.some(r => r !== matches[0] && r.script !== SERVICE && mayCoverProbe(r.pattern))) return null;
     const deployments = await api(scriptPath + '/deployments');
     // Current Cloudflare API returns latest first. Split/missing traffic fails.
     const active = deployments?.deployments?.[0]?.versions;
@@ -88,20 +135,26 @@ export function publicRouteReader({fetchImpl = fetch} = {}) {
       if (r.redirected || r.url !== url.href) throw Error('unexpected public destination');
       return r;
     };
-    const root = await request('/', 'GET');
-    const head = await request('/', 'HEAD');
-    const session = await request('/account/session', 'GET');
-    const unknown = await request('/__jusspay_preview_probe_not_found__', 'GET');
+    const root = await request(ROOT_PATH, 'GET');
+    const head = await request(ROOT_PATH, 'HEAD');
+    const session = await request(SESSION_PATH, 'GET');
+    const unknown = await request(NOT_FOUND_PATH, 'GET');
     const safe = r => r.headers.get('cache-control') === 'no-store' &&
       r.headers.get('x-content-type-options') === 'nosniff';
     const html = r => r.status === 200 && safe(r) && r.headers.get('content-type')?.startsWith('text/html') === true;
-    const body = await session.json();
+    // HEAD must be bodyless and the missing-route probe needs only headers.
+    const headBodyless = head.body === null;
+    if (!headBodyless) void head.body.cancel().catch(() => {});
+    if (unknown.body) void unknown.body.cancel().catch(() => {});
     const reader = root.body?.getReader();
-    const first = await reader?.read();
-    if (reader) void reader.cancel().catch(() => {});
+    let first;
+    try { first = await reader?.read(); } finally {
+      if (reader) { void reader.cancel().catch(() => {}); reader.releaseLock(); }
+    }
+    const body = await readBoundedJson(session, SESSION_JSON_LIMIT);
     return {origin: ORIGIN, commit: root.headers.get(COMMIT_HEADER), bodySha256: root.headers.get(BODY_HEADER),
       root: html(root) && first?.value?.length > 0,
-      head: html(head) && (await head.text()) === '',
+      head: html(head) && headBodyless,
       session: session.status === 401 && body?.error === 'authentication_required',
       unknown: unknown.status === 404 && safe(unknown)};
   };
