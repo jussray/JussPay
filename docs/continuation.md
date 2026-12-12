@@ -98,3 +98,9 @@ checkout, webhook, independent release identity, and signed-in entitlement.
   credential, account and expected Workers URL. Then verify the actual QA
   deployment and anonymous visual/browser parity. This is not evidence of
   authenticated staging or a production sign-in rollout.
+
+## 2026-12-12: public release witness review
+
+- PR #84, reviewed predecessor `1d1db88d46a07af6e044fa7d9a493f600148a508`: the read-only verifier now rejects overlapping Cloudflare routes outside the reviewed service for every probed path, while retaining unrelated checkout routes. Provider and session JSON reads have explicit byte limits and fail closed.
+- Evidence is limited to repository checks until fresh exact-head CI and independent review. This change does not deploy the public Worker, prove account sign-in or checkout, or authorize billing.
+- Provider readback confirmed the zone-wide alias exists. The exact-host witness now permits that lower-priority fallback when both routes use the same catch-all path; narrower alternate routes remain rejected. No Cloudflare routes were changed.
