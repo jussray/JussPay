@@ -120,6 +120,7 @@ test('all witness paths must stay with the reviewed provider service', async () 
     assert.equal(await mockProvider({routes: [canonical, policy]})(), null);
   }
   const unrelated = [
+    {pattern: '*.jussco.company/*', script: 'jussco-canonical-aliases'},
     {pattern: host+'/checkout*', script: 'checkout-service'},
     {pattern: host+'/Account/*', script: 'other-service'},
     {pattern: 'http://'+host+'/account/*', script: 'other-service'},

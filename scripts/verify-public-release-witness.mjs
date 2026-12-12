@@ -29,6 +29,10 @@ function mayCoverProbe(pattern) {
   const [, scheme, hostPattern, routePath = '/'] = route;
   if (scheme?.toLowerCase() === 'http') return false;
   const host = hostPattern.toLowerCase();
+  // With no scheme and the identical /* path, the exact-host route is
+  // strictly more specific than the zone-wide wildcard alias. Do not
+  // generalize this exception to wildcard hosts with narrower paths.
+  if (!scheme && host === '*.' + ZONE && routePath === '/*') return false;
   if (host.startsWith('*') ? !HOST.endsWith(host.slice(1)) : HOST !== host) return false;
   // Fail on ambiguous syntax for this host instead of assuming that
   // Cloudflare normalization behaves exactly like a local URL parser.
