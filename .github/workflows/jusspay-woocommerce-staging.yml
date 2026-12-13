@@ -1,0 +1,110 @@
+name: Deploy JussPay WooCommerce staging
+
+on:
+  workflow_dispatch:
+    inputs:
+      expected_sha:
+        description: Exact reviewed commit at the tip of main (40 lowercase hex digits)
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: jusspay-woocommerce-sandbox
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Require exact main dispatch identity
+        env:
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+        run: |
+          set -euo pipefail
+          [[ "$EXPECTED_SHA" =~ ^[a-f0-9]{40}$ && "$EXPECTED_SHA" == "$GITHUB_SHA" ]]
+      - uses: jussray/founder-control-room/.github/actions/refresh-git-security@0a739664e85443fb79cfe58202e2eea6ce01d7ff
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Validate Woo gateway PHP
+        run: php -l integrations/woocommerce/jusspay-gateway.php
+      - run: npm run check
+      - run: npm test
+
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    environment: jusspay-woocommerce-staging
+    steps:
+      - uses: jussray/founder-control-room/.github/actions/refresh-git-security@0a739664e85443fb79cfe58202e2eea6ce01d7ff
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Dry-run isolated Woo API sandbox without provider credentials
+        env:
+          WRANGLER_SEND_METRICS: 'false'
+        run: |
+          set -euo pipefail
+          npm install --prefix "$RUNNER_TEMP/jusspay-woo-cli" --ignore-scripts --no-save --no-audit --no-fund wrangler@4.171.0
+          git diff --exit-code HEAD
+          node --test test/woocommerce-sandbox-config.test.mjs
+          "$RUNNER_TEMP/jusspay-woo-cli/node_modules/.bin/wrangler" deploy --dry-run --config wrangler.woocommerce-sandbox.jsonc --name jusspay-woocommerce-sandbox --outdir "$RUNNER_TEMP/jusspay-woo-bundle"
+      - name: Verify live main immediately before staging deploy
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/verify-staging-main.mjs
+      - name: Deploy only the isolated Woo API sandbox
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.JUSSPAY_WOOCOMMERCE_STAGING_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.JUSSPAY_WOOCOMMERCE_STAGING_DEPLOY_TOKEN }}
+          JUSSPAY_WOOCOMMERCE_STAGING_URL: ${{ vars.JUSSPAY_WOOCOMMERCE_STAGING_URL }}
+          WRANGLER_SEND_METRICS: 'false'
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test -n "$CLOUDFLARE_API_TOKEN"
+          [[ "$CLOUDFLARE_ACCOUNT_ID" =~ ^[a-f0-9]{32}$ ]]
+          [[ "$JUSSPAY_WOOCOMMERCE_STAGING_URL" =~ ^https://jusspay-woocommerce-sandbox\.[a-z0-9-]+\.workers\.dev/?$ ]]
+          "$RUNNER_TEMP/jusspay-woo-cli/node_modules/.bin/wrangler" deploy --config wrangler.woocommerce-sandbox.jsonc --name jusspay-woocommerce-sandbox | tee "$RUNNER_TEMP/jusspay-woo-deploy.log"
+          node --input-type=module -e '
+            import {readFileSync} from "node:fs";
+            const expected=new URL(process.env.JUSSPAY_WOOCOMMERCE_STAGING_URL).origin;
+            const urls=readFileSync(process.argv[1],"utf8").match(/https:\/\/jusspay-woocommerce-sandbox\.[a-z0-9-]+\.workers\.dev\b/g)??[];
+            if(!urls.includes(expected))throw new Error("Expected Woo staging origin not observed in deployment output");
+          ' "$RUNNER_TEMP/jusspay-woo-deploy.log"
+      - name: Verify staging remains fail-closed after deployment
+        env:
+          JUSSPAY_WOOCOMMERCE_STAGING_URL: ${{ vars.JUSSPAY_WOOCOMMERCE_STAGING_URL }}
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'NODE'
+          const origin=new URL(process.env.JUSSPAY_WOOCOMMERCE_STAGING_URL).origin;
+          async function read(path,options={}){
+            const response=await fetch(origin+path,{redirect:'error',...options});
+            const text=await response.text();
+            let body=null;try{body=JSON.parse(text);}catch{}
+            return {status:response.status,body};
+          }
+          const health=await read('/v1/health');
+          if(health.status!==503||health.body?.configured!==false)throw new Error('Woo staging health is not fail-closed');
+          const offer=await read('/v1/woocommerce/offer',{method:'POST',headers:{'content-type':'application/json'},body:'{}'});
+          if(offer.status!==503||offer.body?.error!=='woocommerce_bridge_unavailable')throw new Error('Woo staging bridge unexpectedly available');
+          const missing=await read('/v1/woocommerce/not-a-route',{method:'POST',headers:{'content-type':'application/json'},body:'{}'});
+          if(missing.status!==404||missing.body?.error!=='not_found')throw new Error('Woo staging unknown route did not fail closed');
+          console.log(JSON.stringify({origin,health:health.status,bridge:offer.status,unknown:missing.status}));
+          NODE
