@@ -19,3 +19,7 @@ jobs:
         run: php -l integrations/woocommerce/jusspay-gateway.php
       - run: npm run check
       - run: npm test
+      - name: Dry-run dedicated WooCommerce sandbox bundle
+        env:
+          WRANGLER_SEND_METRICS: 'false'
+        run: npx --yes wrangler@4.171.0 deploy --dry-run --config wrangler.woocommerce-sandbox.jsonc --name jusspay-woocommerce-sandbox --outdir "$RUNNER_TEMP/jusspay-woo-bundle"
