@@ -1,0 +1,108 @@
+function clean(value){return typeof value==='string'?value.trim():'';}
+
+function parseConfig(env,fail){
+  if(env.WOOCOMMERCE_BRIDGE_ENABLED!=='true')fail(503,'woocommerce_bridge_unavailable');
+  const key=clean(env.WOOCOMMERCE_BRIDGE_KEY);
+  const storeId=clean(env.WOOCOMMERCE_STORE_ID);
+  const originValue=clean(env.WOOCOMMERCE_ORIGIN);
+  const returnPath=clean(env.WOOCOMMERCE_RETURN_PATH);
+  if(!/^[A-Za-z0-9_-]{43,128}$/.test(key)||
+     !/^[a-z0-9][a-z0-9_-]{0,31}$/.test(storeId)||
+     !/^\/[A-Za-z0-9/_-]{0,255}$/.test(returnPath)||
+     returnPath.includes('//'))fail(503,'woocommerce_bridge_unavailable');
+  let origin;
+  try{
+    const parsed=new URL(originValue);
+    if(parsed.protocol!=='https:'||parsed.username||parsed.password||parsed.port||
+       parsed.pathname!=='/'||parsed.search||parsed.hash||parsed.origin!==originValue)throw new Error();
+    origin=parsed.origin;
+  }catch{fail(503,'woocommerce_bridge_unavailable');}
+  let products;
+  try{products=JSON.parse(env.WOOCOMMERCE_PRODUCTS||'null');}catch{fail(503,'woocommerce_bridge_unavailable');}
+  if(!Array.isArray(products)||products.length<1||products.length>32||
+     products.some(product=>typeof product!=='string'||!/^[a-z0-9_]{1,80}$/.test(product))||
+     new Set(products).size!==products.length)fail(503,'woocommerce_bridge_unavailable');
+  return {key,storeId,origin,returnPath,products:new Set(products)};
+}
+
+function validBody(input,operation){
+  if(!input||typeof input!=='object'||Array.isArray(input))return false;
+  const fields=operation==='checkout'
+    ? ['product','customerRef','orderId','introConsent']
+    : ['product','customerRef'];
+  if(Object.keys(input).length!==fields.length||!fields.every(key=>Object.hasOwn(input,key)))return false;
+  if(typeof input.product!=='string'||!/^[a-z0-9_]{1,80}$/.test(input.product))return false;
+  if(typeof input.customerRef!=='string'||!/^[A-Za-z0-9_-]{32,96}$/.test(input.customerRef))return false;
+  if(operation==='checkout'){
+    if(typeof input.orderId!=='string'||! /^[1-9][0-9]{0,19}$/.test(input.orderId))return false;
+    if(!input.introConsent||typeof input.introConsent!=='object'||Array.isArray(input.introConsent))return false;
+  }
+  return true;
+}
+
+export function createWooCommerceBridge({
+  boundedText,digest,fail,json,introOffer,introEnabled,plans,routeUser
+}){
+  return async function handleWooCommerceBridge(request,env,operation){
+    try{
+      if(!['offer','checkout','membership'].includes(operation))fail(404,'not_found');
+      if(request.method!=='POST')fail(405,'method_not_allowed');
+      if(new URL(request.url).search)fail(400,'invalid_request');
+      const config=parseConfig(env,fail);
+      const supplied=request.headers.get('authorization')?.match(/^Bearer ([A-Za-z0-9_-]{43,128})$/)?.[1];
+      if(!supplied)fail(401,'authentication_required');
+      const [expectedHash,suppliedHash]=await Promise.all([digest(config.key),digest(supplied)]);
+      if(expectedHash.length!==suppliedHash.length)fail(401,'authentication_required');
+      let difference=0;
+      for(let i=0;i<expectedHash.length;i++)difference|=expectedHash.charCodeAt(i)^suppliedHash.charCodeAt(i);
+      if(difference)fail(401,'authentication_required');
+
+      let input;
+      try{input=JSON.parse(await boundedText(request,4096));}catch(e){if(e?.status)throw e;fail(400,'invalid_request');}
+      if(!validBody(input,operation))fail(400,'invalid_request');
+      if(!config.products.has(input.product))fail(404,'product_not_available');
+
+      const catalog=plans(env);
+      const plan=Object.hasOwn(catalog,input.product)?catalog[input.product]:null;
+      if(!plan)fail(404,'product_not_available');
+      const subject='woo:'+config.storeId+':'+input.customerRef;
+
+      if(operation==='membership'){
+        const response=await routeUser(env,subject,'/entitlements',{});
+        if(!response.ok)fail(503,'membership_unavailable');
+        const payload=await response.json();
+        if(!Array.isArray(payload?.entitlements))fail(503,'membership_unavailable');
+        const now=Math.floor(Date.now()/1000);
+        const paidThrough=payload.entitlements
+          .filter(row=>row?.product===input.product&&Number.isSafeInteger(row.until)&&row.until>now)
+          .reduce((max,row)=>Math.max(max,row.until),0);
+        return json({product:input.product,status:paidThrough?'active':'inactive',
+          ...(paidThrough?{paidThrough:new Date(paidThrough*1000).toISOString()}:{})});
+      }
+
+      if(env.PAYMENTS_ENABLED!=='true'||env.APPROVED_REFUND_POLICY!=='account_hold'||
+         !introEnabled(env)||!plan?.intro?.tax)fail(503,'checkout_unavailable');
+
+      if(operation==='offer')return json({product:input.product,...introOffer(plan,env)});
+
+      const returnUrl=new URL(config.returnPath,config.origin);
+      returnUrl.searchParams.set('jusspay_return','1');
+      returnUrl.searchParams.set('order_id',input.orderId);
+      const response=await routeUser(env,subject,'/checkout',{
+        product:input.product,
+        introConsent:input.introConsent,
+        returnAccountUrl:returnUrl.toString()
+      });
+      if(!response.ok)return response;
+      const body=await response.json();
+      let checkoutUrl;
+      try{
+        checkoutUrl=new URL(body?.url);
+        if(checkoutUrl.origin!=='https://checkout.stripe.com'||checkoutUrl.username||checkoutUrl.password)throw new Error();
+      }catch{fail(503,'checkout_response_unverified');}
+      return json({product:input.product,orderId:input.orderId,url:checkoutUrl.toString()});
+    }catch(error){
+      return json({error:error?.status?error.message:'internal_error'},error?.status||500);
+    }
+  };
+}
