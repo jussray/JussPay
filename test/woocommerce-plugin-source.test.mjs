@@ -59,3 +59,22 @@ test('Woo gateway remote API calls are HTTPS-only and do not follow redirects',(
   assert.ok(source.includes('jusspay-woocommerce-sandbox\\.'));
   assert.ok(source.includes('\\.workers\\.dev'));
 });
+
+test('Woo cart and order reject the same variable or variation line before product mapping',()=>{
+  const cart=source.slice(source.indexOf('private function cart_context'),source.indexOf('private function bridge_request'));
+  const order=source.slice(source.indexOf('private function order_context'),source.indexOf('public function process_payment'));
+  assert.match(source,/\$product instanceof WC_Product/);
+  assert.match(source,/\(int\) \$variation_id === 0/);
+  assert.ok(source.includes("!$product->is_type(array('variable', 'variation'))"));
+  assert.match(cart,/if \(!\$this->is_supported_line\(\$product, \$item\['variation_id'\] \?\? 0, \$item\['quantity'\] \?\? 0\)\) \{\s*return null;\s*\}/);
+  assert.match(order,/if \(!\$this->is_supported_line\(\$product, \$item->get_variation_id\(\), \$item->get_quantity\(\)\)\) \{\s*return null;\s*\}/);
+  for (const context of [cart,order]) {
+    assert.ok(context.indexOf('is_supported_line') < context.indexOf('$this->product_slug($product->get_id())'));
+    assert.ok(context.includes('$this->product_slug($product->get_id())'));
+  }
+});
+
+test('Woo one-item contract never integer-truncates a fractional quantity',()=>{
+  assert.match(source,/is_numeric\(\$quantity\)\s*&&\s*\(float\) \$quantity === 1\.0/);
+  assert.doesNotMatch(source,/\(int\)[^;\n]*quantity/);
+});

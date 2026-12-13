@@ -113,21 +113,32 @@ add_action('plugins_loaded', function () {
             return preg_match('/^[a-z0-9_]{1,80}$/', $slug) ? $slug : '';
         }
 
+        private function is_supported_line($product, $variation_id, $quantity) {
+            // Quotes and orders share one non-variation product and one exact unit.
+            return $product instanceof WC_Product && (int) $variation_id === 0
+                && !$product->is_type(array('variable', 'variation'))
+                && is_numeric($quantity) && (float) $quantity === 1.0;
+        }
+
         private function cart_context() {
             if (!is_user_logged_in() || !WC()->cart) {
                 return null;
             }
             $items = array_values(WC()->cart->get_cart());
-            if (count($items) !== 1 || (int) ($items[0]['quantity'] ?? 0) !== 1) {
+            if (count($items) !== 1) {
                 return null;
             }
-            $product_id = (int) ($items[0]['product_id'] ?? 0);
-            $product = $this->product_slug($product_id);
+            $item = $items[0];
+            $product = $item['data'] ?? null;
+            if (!$this->is_supported_line($product, $item['variation_id'] ?? 0, $item['quantity'] ?? 0)) {
+                return null;
+            }
+            $slug = $this->product_slug($product->get_id());
             $customer_ref = $this->customer_ref(get_current_user_id());
-            if (!$product || !$customer_ref) {
+            if (!$slug || !$customer_ref) {
                 return null;
             }
-            return array('product' => $product, 'customerRef' => $customer_ref);
+            return array('product' => $slug, 'customerRef' => $customer_ref);
         }
 
         private function bridge_request($operation, $body) {
@@ -212,11 +223,12 @@ add_action('plugins_loaded', function () {
                 return null;
             }
             $items = array_values($order->get_items('line_item'));
-            if (count($items) !== 1 || (int) $items[0]->get_quantity() !== 1) {
+            if (count($items) !== 1) {
                 return null;
             }
-            $product = $items[0]->get_product();
-            if (!$product) {
+            $item = $items[0];
+            $product = $item->get_product();
+            if (!$this->is_supported_line($product, $item->get_variation_id(), $item->get_quantity())) {
                 return null;
             }
             $slug = $this->product_slug($product->get_id());
