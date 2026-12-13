@@ -369,6 +369,9 @@ export default {async fetch(request,env){try{
   // No ambient cookies, no CORS: app servers call this with a visitor-scoped token.
   const subject=await identity(request,env);
   let input={};if(request.method==='POST'){const text=await boundedText(request,4096);try{input=JSON.parse(text);if(!input || Array.isArray(input) || typeof input!=='object')fail(400,'invalid_json');}catch{fail(400,'invalid_json');}}
+  // Mapping-only listings must not initialize a visitor billing account.
+  if(url.pathname==='/checkout'&&merchantRoute(input.product)?.lane==='mapping-only')
+    return json({error:'product_not_available'},409);
   if(siteSandboxRoute&&url.pathname==='/checkout'){
     const catalog=plans(env);
     if(typeof input.product!=='string'||!Object.hasOwn(catalog,input.product))

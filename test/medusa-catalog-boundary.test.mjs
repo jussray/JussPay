@@ -35,3 +35,25 @@ test('both checkout versions remain disabled for the Medusa catalog entry',async
     assert.deepEqual(await response.json(),{error:'payments_disabled'});
   }
 });
+
+test('authenticated requests cannot open a billing account for mapping-only checkout', async()=>{
+  let billingCalls=0;
+  const billingEnabled={
+    ...env,PAYMENTS_ENABLED:'true',APP_ORIGIN:'https://example.invalid',
+    STRIPE_SECRET_KEY:'fixture-not-a-provider-key',STRIPE_WEBHOOK_SECRET:'fixture',
+    STRIPE_API_VERSION:'fixture',
+    AUTH:{fetch:async()=>Response.json({audience:'jusspay',subject:'fixture-user',expiresAt:Date.now()/1000+60})},
+    BILLING:{idFromName(){billingCalls++;throw new Error('billing must not be reached');}},
+  };
+  for(const product of ['medusa','storyengine']){
+    for(const path of ['/checkout','/v1/checkout']){
+      const response=await worker.fetch(new Request(origin+path,{method:'POST',
+        headers:{authorization:'Bearer local-fixture','content-type':'application/json'},
+        body:JSON.stringify({product}),
+      }),billingEnabled);
+      assert.equal(response.status,409,path);
+      assert.deepEqual(await response.json(),{error:'product_not_available'});
+    }
+  }
+  assert.equal(billingCalls,0);
+});
