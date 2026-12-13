@@ -5,11 +5,8 @@ function parseConfig(env,fail){
   const key=clean(env.WOOCOMMERCE_BRIDGE_KEY);
   const storeId=clean(env.WOOCOMMERCE_STORE_ID);
   const originValue=clean(env.WOOCOMMERCE_ORIGIN);
-  const returnPath=clean(env.WOOCOMMERCE_RETURN_PATH);
   if(!/^[A-Za-z0-9_-]{43,128}$/.test(key)||
-     !/^[a-z0-9][a-z0-9_-]{0,31}$/.test(storeId)||
-     !/^\/[A-Za-z0-9/_-]{0,255}$/.test(returnPath)||
-     returnPath.includes('//'))fail(503,'woocommerce_bridge_unavailable');
+     !/^[a-z0-9][a-z0-9_-]{0,31}$/.test(storeId))fail(503,'woocommerce_bridge_unavailable');
   let origin;
   try{
     const parsed=new URL(originValue);
@@ -22,7 +19,7 @@ function parseConfig(env,fail){
   if(!Array.isArray(products)||products.length<1||products.length>32||
      products.some(product=>typeof product!=='string'||!/^[a-z0-9_]{1,80}$/.test(product))||
      new Set(products).size!==products.length)fail(503,'woocommerce_bridge_unavailable');
-  return {key,storeId,origin,returnPath,products:new Set(products)};
+  return {key,storeId,origin,returnPath:'/checkout/jusspay',products:new Set(products)};
 }
 
 function validIntroConsent(value,plan){
