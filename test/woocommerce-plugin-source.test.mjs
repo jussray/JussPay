@@ -33,6 +33,7 @@ test('Woo gateway restricts checkout and completion to verified server state',()
   assert.match(source,/\['status'\] \?\? ''\) === 'active'/);
   assert.match(source,/payment_complete\('jusspay-entitlement'\)/);
   assert.match(source,/wp_safe_redirect/);
+  assert.match(source,/#\\/checkout\\/jusspay\\/\\(\\[1-9\\]\\[0-9\\]\\{0,19\\}\\)/);
 });
 
 test('Woo gateway remote API calls are HTTPS-only and do not follow redirects',()=>{
