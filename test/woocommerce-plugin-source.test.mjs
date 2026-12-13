@@ -1,0 +1,42 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+
+const source=readFileSync(new URL('../integrations/woocommerce/jusspay-gateway.php',import.meta.url),'utf8');
+
+test('Woo gateway never embeds or requests Stripe secret material',()=>{
+  assert.doesNotMatch(source,/STRIPE_SECRET_KEY|STRIPE_WEBHOOK_SECRET|sk_live_|sk_test_|whsec_/);
+  assert.match(source,/JUSSPAY_WOOCOMMERCE_BRIDGE_KEY/);
+  assert.match(source,/type' => 'password'/);
+});
+
+test('Woo gateway uses only the versioned JussPay bridge routes',()=>{
+  for(const operation of ['offer','checkout','membership']){
+    assert.match(source,new RegExp("\\/v1\\/woocommerce\\/' \\. \\$operation|\\/v1\\/woocommerce\\/"));
+  }
+  assert.match(source,/in_array\(\$operation, array\('offer', 'checkout', 'membership'\), true\)/);
+  assert.doesNotMatch(source,/\/webhook|\/portal|\/jbh\//);
+});
+
+test('Woo gateway derives a pseudonymous customer reference and never forwards a caller price',()=>{
+  assert.match(source,/hash_hmac\('sha256', 'wp-user:'/);
+  assert.match(source,/customerRef/);
+  assert.doesNotMatch(source,/['"](?:amount|price|unitAmount)['"]\s*=>\s*\$order/);
+  assert.match(source,/firstInvoiceAmountMinor/);
+  assert.match(source,/renewalAmountMinor/);
+});
+
+test('Woo gateway restricts checkout and completion to verified server state',()=>{
+  assert.match(source,/count\(\$items\) !== 1/);
+  assert.match(source,/is_user_logged_in\(\)/);
+  assert.match(source,/checkout\.stripe\.com/);
+  assert.match(source,/\['status'\] \?\? ''\) === 'active'/);
+  assert.match(source,/payment_complete\('jusspay-entitlement'\)/);
+  assert.match(source,/wp_safe_redirect/);
+});
+
+test('Woo gateway remote API calls are HTTPS-only and do not follow redirects',()=>{
+  assert.match(source,/\(\$parts\['scheme'\] \?\? ''\) !== 'https'/);
+  assert.match(source,/'redirection' => 0/);
+  assert.match(source,/Authorization' => 'Bearer '/);
+});
