@@ -14,6 +14,8 @@ test('Woo sandbox is isolated, routable and fail-closed by default',()=>{
   assert.equal(config.vars.PAYMENTS_ENABLED,'false');
   assert.equal(config.vars.INTRODUCTORY_OFFERS_ENABLED,'false');
   assert.equal(config.vars.WOOCOMMERCE_BRIDGE_ENABLED,'false');
+  assert.equal(Object.hasOwn(config.vars,'WOOCOMMERCE_BRIDGE_KEY'),false);
+  assert.equal(Object.hasOwn(config.vars,'WOOCOMMERCE_RECEIPT_KEY'),false);
   assert.equal(config.vars.APPROVED_PLANS,'{}');
   assert.equal(config.vars.JBH_ORDERS_ENABLED,'false');
   assert.equal(config.vars.JBH_STRIPE_LIVE,'false');
