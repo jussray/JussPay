@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import worker,{PRODUCTS,PRODUCT_IDS,plans} from '../src/worker.mjs';
+import worker,{PRODUCTS,PRODUCT_IDS,plans,stripeConfiguration} from '../src/worker.mjs';
 import {merchantRoute} from '../src/merchant-routes.mjs';
 
 const env={STRIPE_LIVE:'true',PAYMENTS_ENABLED:'false',APPROVED_PLANS:'{}'};
@@ -41,4 +41,13 @@ test('StoryEngine checkout stays disabled in original and v1 API',async()=>{
     assert.equal(response.status,503,endpoint);
     assert.deepEqual(await response.json(),{error:'payments_disabled'});
   }
+});
+
+
+test('sandbox product ID mapping cannot smuggle StoryEngine into checkout',()=>{
+  const env={STRIPE_LIVE:'false',TEST_STRIPE_CONFIG:JSON.stringify({
+    approved:true,accountId:'acct_SyntheticStoryFixture',
+    verificationReceipt:'isolated-test-only',products:{storyengine:'prod_Fabricated'}
+  })};
+  assert.throws(()=>stripeConfiguration(env),/sandbox_mapping_required/);
 });
