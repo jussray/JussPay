@@ -16,6 +16,9 @@ This additive contract uses the existing Cloudflare billing Worker and its priva
 | GET | /v1/subscriptions/status | Visitor Bearer token |
 | GET | /v1/subscriptions/entitlement | Visitor Bearer token |
 | POST | /v1/orders/checkout | Visitor Bearer token |
+| POST | /v1/woocommerce/offer | Woo bridge bearer key |
+| POST | /v1/woocommerce/checkout | Woo bridge bearer key |
+| POST | /v1/woocommerce/membership | Woo bridge bearer key |
 
 Request bodies, query parameters, response bodies and existing success/error semantics are those of the corresponding unversioned endpoint in [the runtime contract](../README.md). For example, the release identity read returns `{ "ok": true, "sha": "<40-character commit SHA>", "service": "JussPay" }` only when a release SHA is configured. The versioned contract additionally rejects unsupported methods with 405 and an Allow header and rejects unknown v1 paths with 404. Existing product-specific /v1/promptos and /v1/chief routes retain their separate server-to-server authentication and methods.
 
@@ -32,3 +35,16 @@ Local service-binding regression coverage also exercises verified identity, body
 ## Release verification
 
 Use the existing protected backend release lane. The read-only production readiness workflow reports whether the canonical Cloudflare `jusspay.jussco.company/v1/*` route targets the core `jusspay` Worker. A passing route check does not prove the serving commit. Independently request `GET /v1/version` and verify a JSON response with the exact released SHA, then verify public catalog output and authorized customer isolation against that same serving version. Keep billing activation and the provider checkout receipt separate. This change does not provision or repoint a Cloudflare route.
+
+
+## WooCommerce bridge
+
+The optional WooCommerce adapter lives in `integrations/woocommerce/jusspay-gateway.php`. It is disabled until both WordPress and JussPay are explicitly configured. WordPress never receives a Stripe secret. The gateway sends only an allowlisted JussPay product slug, a pseudonymous customer reference, an order ID, and the exact renewal-consent receipt derived from the server-owned offer response.
+
+JussPay requires `WOOCOMMERCE_BRIDGE_ENABLED=true`, a 43-128 character `WOOCOMMERCE_BRIDGE_KEY`, an exact HTTPS `WOOCOMMERCE_ORIGIN`, a fixed `WOOCOMMERCE_RETURN_PATH`, a short `WOOCOMMERCE_STORE_ID`, and a JSON `WOOCOMMERCE_PRODUCTS` allowlist. None of those settings enables Stripe charges by itself; the existing payment, refund-policy, approved-plan, merchant, tax, and provider checks still apply.
+
+The checkout bridge never accepts a price, Stripe account, Stripe Price ID, arbitrary return URL, merchant ID, or customer email. WordPress derives the customer reference with HMAC and stores only that pseudonym plus the JussPay product slug on the Woo order. A Woo order reaches paid status only after the membership endpoint observes an active JussPay entitlement; a browser redirect alone is never payment proof.
+
+For WordPress, prefer defining `JUSSPAY_WOOCOMMERCE_BRIDGE_KEY` in `wp-config.php` rather than saving it in the Woo gateway settings. Map each eligible Woo product with the `_jusspay_product` product meta field. The gateway intentionally requires a signed-in customer, exactly one mapped line item, quantity one, and explicit introductory-renewal consent.
+
+No WordPress site, provider secret, production Worker variable, route, or payment switch is created by this source change. Install and test the plugin on an authorized staging WordPress site first, then verify the exact JussPay release SHA and a Stripe test-mode checkout/webhook/entitlement round trip before any production enablement.
