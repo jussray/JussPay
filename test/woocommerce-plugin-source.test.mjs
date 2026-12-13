@@ -22,6 +22,8 @@ test('Woo gateway derives a pseudonymous customer reference and never forwards a
   assert.doesNotMatch(source,/['"](?:amount|price|unitAmount)['"]\s*=>\s*\$order/);
   assert.match(source,/firstInvoiceAmountMinor/);
   assert.match(source,/renewalAmountMinor/);
+  assert.ok(source.includes('private function renewal_consent_submitted()'));
+  assert.ok(source.includes("if (!$this->renewal_consent_submitted())"));
 });
 
 test('Woo gateway restricts checkout and completion to verified server state',()=>{
