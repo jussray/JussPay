@@ -96,3 +96,10 @@ test('complete account-wide read can pass without an unnecessary www custom doma
   assert.equal(report.ok, true);
   assert.equal(report.inventoryScopeVerified, true);
 });
+
+test('rejects whitespace-padded sandbox service', () => {
+  assert.throws(() => evaluateDomains([production,{hostname:'other.example',service:' jusspay-jbh-sandbox '}]), /Malformed domain row/);
+});
+test('rejects whitespace-padded www hostname with incorrect service', () => {
+  assert.throws(() => evaluateDomains([production,{hostname:' www.jusspay.jussco.company ',service:'other'}]), /Malformed domain row/);
+});
