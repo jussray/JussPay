@@ -126,7 +126,7 @@ add_action('plugins_loaded', function () {
             if (!$origin || !$key || !in_array($operation, array('offer', 'checkout', 'membership'), true)) {
                 return new WP_Error('jusspay_unavailable', 'JussPay is not configured.');
             }
-            $response = wp_remote_post($origin . '/v1/woocommerce/' . $operation, array(
+            $response = wp_safe_remote_post($origin . '/v1/woocommerce/' . $operation, array(
                 'timeout' => 12,
                 'redirection' => 0,
                 'headers' => array(
