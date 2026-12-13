@@ -15,7 +15,10 @@ export function evaluateDomains(domains) {
   let canonicalCount = 0;
   for (const row of domains) {
     if (!row || typeof row.hostname !== 'string' || typeof row.service !== 'string' ||
-        !row.hostname.trim() || !row.service.trim()) throw new TypeError('Malformed domain row');
+        !row.hostname.trim() || !row.service.trim() ||
+        row.hostname !== row.hostname.trim() || row.service !== row.service.trim()) {
+      throw new TypeError('Malformed domain row');
+    }
     const hostname = row.hostname.toLowerCase().replace(/\.$/, '');
     const service = row.service.toLowerCase();
     if (seen.has(hostname)) throw new TypeError('Duplicate domain hostname');
