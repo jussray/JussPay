@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { evaluateDomains } from '../scripts/verify-worker-domain-isolation.mjs';
-const production = { hostname: 'jusspay.jussco.company', service: 'jusspay' };
+const production = { hostname: 'jusspay.jussco.company', service: 'jusspay', environment: 'production' };
 const observedSandbox = { hostname: 'www.jusspay.jussco.company', service: 'jusspay-jbh-sandbox' };
 test('rejects observed public sandbox custom domain', () => {
   const r = evaluateDomains([production, observedSandbox]);
@@ -34,4 +34,16 @@ test('fails closed on incomplete provider pagination or unsuccessful response', 
 });
 test('rejects duplicate hostname evidence', () => {
   assert.throws(() => evaluateDomains([production,production]));
+});
+
+test('rejects canonical binding to a same-named nonproduction service', () => {
+  assert.equal(evaluateDomains([{...production, environment:'staging'}]).ok, false);
+});
+test('rejects canonical binding without environment evidence', () => {
+  assert.equal(evaluateDomains([{hostname:production.hostname, service:production.service}]).ok, false);
+});
+test('requires production environment for a public www alias when present', () => {
+  const alias = {...production, hostname:'www.jusspay.jussco.company'};
+  assert.equal(evaluateDomains([production, alias]).ok, true);
+  assert.equal(evaluateDomains([production, {...alias, environment:'preview'}]).ok, false);
 });
