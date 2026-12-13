@@ -135,7 +135,7 @@ test('checkout binds identity and return URL to trusted configuration, not reque
     input:{
       product:'chief',
       introConsent:consent,
-      returnAccountUrl:'https://store.example/checkout/jusspay?jusspay_return=1&order_id=123'
+      returnAccountUrl:'https://store.example/checkout/jusspay/123'
     }
   });
 });
