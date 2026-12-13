@@ -61,7 +61,7 @@ add_action('plugins_loaded', function () {
                     'title' => 'JussPay API origin',
                     'type' => 'text',
                     'default' => 'https://jusspay.jussco.company',
-                    'description' => 'HTTPS origin only. Production credentials stay in JussPay.',
+                    'description' => 'Canonical JussPay production origin or the dedicated Woo staging workers.dev origin only.',
                 ),
                 'bridge_key' => array(
                     'title' => 'Bridge key',
@@ -81,7 +81,12 @@ add_action('plugins_loaded', function () {
                 (!empty($parts['path']) && $parts['path'] !== '/')) {
                 return '';
             }
-            return 'https://' . strtolower($parts['host']);
+            $host = strtolower($parts['host']);
+            if ($host !== 'jusspay.jussco.company' &&
+                !preg_match('/^jusspay-woocommerce-sandbox\.[a-z0-9-]+\.workers\.dev$/', $host)) {
+                return '';
+            }
+            return 'https://' . $host;
         }
 
         private function bridge_key() {
