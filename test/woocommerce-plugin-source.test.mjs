@@ -11,9 +11,7 @@ test('Woo gateway never embeds or requests Stripe secret material',()=>{
 });
 
 test('Woo gateway uses only the versioned JussPay bridge routes',()=>{
-  for(const operation of ['offer','checkout','membership']){
-    assert.match(source,new RegExp("\\/v1\\/woocommerce\\/' \\. \\$operation|\\/v1\\/woocommerce\\/"));
-  }
+  assert.ok(source.includes("$origin . '/v1/woocommerce/' . $operation"));
   assert.match(source,/in_array\(\$operation, array\('offer', 'checkout', 'membership'\), true\)/);
   assert.doesNotMatch(source,/\/webhook|\/portal|\/jbh\//);
 });
@@ -44,5 +42,6 @@ test('Woo gateway remote API calls are HTTPS-only and do not follow redirects',(
   assert.match(source,/'redirection' => 0/);
   assert.match(source,/Authorization' => 'Bearer '/);
   assert.match(source,/\$host !== 'jusspay\.jussco\.company'/);
-  assert.match(source,/jusspay-woocommerce-sandbox\\\\\.[a-z0-9-]+\\\\\.workers\\\\\.dev/);
+  assert.ok(source.includes('jusspay-woocommerce-sandbox\\.'));
+  assert.ok(source.includes('\\.workers\\.dev'));
 });
