@@ -372,7 +372,10 @@ add_action('plugins_loaded', function () {
 
         public function reconcile_order($order_id) {
             $order = wc_get_order($order_id);
-            if (!$order || $order->is_paid()) {
+            // Reconcile only orders still held for this gateway. WooCommerce may
+            // otherwise accept payment completion for a cancelled order.
+            if (!$order || $order->is_paid() || !$order->has_status('on-hold') ||
+                $order->get_payment_method() !== $this->id) {
                 return;
             }
             $product = sanitize_key((string) $order->get_meta(self::PRODUCT_META, true));
@@ -393,8 +396,8 @@ add_action('plugins_loaded', function () {
                 'checkoutSessionId' => $session_id,
                 'checkoutReceipt' => $receipt,
             ));
-            if (!is_wp_error($membership) && ($membership['status'] ?? '') === 'active') {
-                $order->payment_complete($session_id);
+            if (!is_wp_error($membership) && ($membership['status'] ?? '') === 'active' &&
+                $order->payment_complete($session_id) && $order->is_paid()) {
                 $order->add_order_note(__('JussPay entitlement verified.', 'jusspay'));
                 return;
             }
