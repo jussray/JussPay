@@ -313,7 +313,7 @@ add_action('plugins_loaded', function () {
                 'checkoutReceipt' => $receipt,
             ));
             if (!is_wp_error($membership) && ($membership['status'] ?? '') === 'active') {
-                $order->payment_complete();
+                $order->payment_complete($session_id);
                 $order->add_order_note(__('JussPay entitlement verified.', 'jusspay'));
                 return;
             }
