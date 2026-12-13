@@ -114,6 +114,20 @@ test('offer uses only the server-approved product plan and rejects caller price 
   assert.deepEqual(h.calls,[]);
 });
 
+test('checkout rejects altered or extended renewal consent before billing',async()=>{
+  for(const changed of [
+    {...consent,renewalAmountMinor:1},
+    {...consent,termsUrl:'https://attacker.example/terms'},
+    {...consent,extra:'smuggled'}
+  ]){
+    const h=fixture();
+    const response=await h.handle(request('checkout',{product:'chief',customerRef:CUSTOMER,orderId:'123',introConsent:changed}),environment(),'checkout');
+    assert.equal(response.status,400);
+    assert.equal((await response.json()).error,'invalid_renewal_consent');
+    assert.deepEqual(h.calls,[]);
+  }
+});
+
 test('checkout binds identity and return URL to trusted configuration, not request input',async()=>{
   const h=fixture();
   const response=await h.handle(request('checkout',{
