@@ -103,3 +103,13 @@ test('rejects whitespace-padded sandbox service', () => {
 test('rejects whitespace-padded www hostname with incorrect service', () => {
   assert.throws(() => evaluateDomains([production,{hostname:' www.jusspay.jussco.company ',service:'other'}]), /Malformed domain row/);
 });
+
+test('rejects malformed hostnames instead of silently missing public alias evidence', () => {
+  for (const hostname of ['www.jusspay.jussco.company..', 'www..jusspay.jussco.company',
+    'bad host.example', '-bad.example', 'bad-.example', 'a'.repeat(64) + '.example', '.']) {
+    assert.throws(() => evaluateDomains([production, { hostname, service: 'other' }]), /Malformed domain row/);
+  }
+});
+test('normalizes valid uppercase DNS and one trailing dot', () => {
+  assert.equal(evaluateDomains([{ ...production, hostname: 'JUSSPAY.JUSSCO.COMPANY.' }]).ok, true);
+});

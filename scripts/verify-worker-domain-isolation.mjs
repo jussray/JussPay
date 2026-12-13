@@ -21,6 +21,9 @@ export function evaluateDomains(domains) {
     }
     const hostname = row.hostname.toLowerCase().replace(/\.$/, '');
     const service = row.service.toLowerCase();
+    if (hostname.length > 253 || !hostname.split('.').every(label => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u.test(label))) {
+      throw new TypeError('Malformed domain row');
+    }
     if (seen.has(hostname)) throw new TypeError('Duplicate domain hostname');
     seen.add(hostname);
     if (hostname === canonical) canonicalCount++;
