@@ -85,9 +85,8 @@ export function createWooCommerceBridge({
 
       if(operation==='offer')return json({product:input.product,...introOffer(plan,env)});
 
-      const returnUrl=new URL(config.returnPath,config.origin);
-      returnUrl.searchParams.set('jusspay_return','1');
-      returnUrl.searchParams.set('order_id',input.orderId);
+      const returnBase=config.returnPath.replace(/\/$/,'');
+      const returnUrl=new URL(`${returnBase}/${input.orderId}`,config.origin);
       const response=await routeUser(env,subject,'/checkout',{
         product:input.product,
         introConsent:input.introConsent,
