@@ -22,6 +22,7 @@ add_action('plugins_loaded', function () {
         const RECONCILE_META = '_jusspay_reconcile_attempts';
         const CHECKOUT_RECEIPT_META = '_jusspay_checkout_receipt';
         const CHECKOUT_SESSION_META = '_jusspay_checkout_session';
+        const QUOTE_RECEIPT_TTL = 900;
 
         public function __construct() {
             $this->id = 'jusspay';
@@ -174,6 +175,60 @@ add_action('plugins_loaded', function () {
             return parent::is_available() && $this->api_origin() && $this->bridge_key() && $this->pseudonym_key() && $this->cart_context();
         }
 
+        private function normalized_quote($offer, $product) {
+            $first = $offer['introOffer']['firstInvoiceAmountMinor'] ?? null;
+            $renewal = $offer['unitAmount'] ?? null;
+            $currency = is_string($offer['currency'] ?? null) ? strtolower($offer['currency']) : '';
+            $interval = $offer['interval'] ?? null;
+            $terms = $offer['termsUrl'] ?? null;
+            $parts = is_string($terms) ? wp_parse_url($terms) : false;
+            if (($offer['product'] ?? null) !== $product || $first !== 100 || !is_int($renewal) || $renewal <= 0 ||
+                $currency !== 'usd' || $interval !== 'month' || !is_array($parts) ||
+                ($parts['scheme'] ?? '') !== 'https' || empty($parts['host']) ||
+                isset($parts['user']) || isset($parts['pass']) || esc_url_raw($terms) !== $terms) {
+                return null;
+            }
+            return array(
+                'firstInvoiceAmountMinor' => $first,
+                'renewalAmountMinor' => $renewal,
+                'currency' => $currency,
+                'interval' => $interval,
+                'termsUrl' => $terms,
+            );
+        }
+
+        private function quote_receipt($context, $quote, $expires) {
+            $key = $this->pseudonym_key();
+            $payload = wp_json_encode(array(
+                $this->api_origin(), $context['product'], $context['customerRef'], $expires, $quote
+            ));
+            if (!$key || !$payload || !$this->api_origin()) {
+                return '';
+            }
+            // The browser receives only a deadline and a signature, not a key or checkout command.
+            return $expires . '.' . hash_hmac('sha256', 'jusspay-woo-displayed-quote:v1:' . $payload, $key);
+        }
+
+        private function submitted_quote_receipt() {
+            $receipt = $_POST['jusspay_quote_receipt'] ?? null;
+            if (!is_string($receipt) || strlen($receipt) !== 75 ||
+                !preg_match('/\A([0-9]{10})\.[a-f0-9]{64}\z/', $receipt, $match)) {
+                return '';
+            }
+            $expires = (int) $match[1];
+            $now = time();
+            return $expires <= $now || $expires > $now + self::QUOTE_RECEIPT_TTL ? '' : $receipt;
+        }
+
+        private function matches_displayed_quote($context, $quote) {
+            $receipt = $this->submitted_quote_receipt();
+            if (!$receipt || !$quote) {
+                return false;
+            }
+            $expected = $this->quote_receipt($context, $quote, (int) substr($receipt, 0, 10));
+            return $expected !== '' && hash_equals($expected, $receipt);
+        }
+
         public function payment_fields() {
             if ($this->description) {
                 echo wpautop(wp_kses_post($this->description));
@@ -188,31 +243,35 @@ add_action('plugins_loaded', function () {
                 echo '<p>' . esc_html($offer->get_error_message()) . '</p>';
                 return;
             }
-            $first = isset($offer['introOffer']['firstInvoiceAmountMinor']) ? ((int) $offer['introOffer']['firstInvoiceAmountMinor']) / 100 : null;
-            $renewal = isset($offer['unitAmount']) ? ((int) $offer['unitAmount']) / 100 : null;
-            $interval = sanitize_text_field((string) ($offer['interval'] ?? 'month'));
-            $terms = esc_url((string) ($offer['termsUrl'] ?? ''));
-            if ($first === null || $renewal === null || !$terms) {
+            $quote = $this->normalized_quote($offer, $context['product']);
+            $receipt = $quote ? $this->quote_receipt($context, $quote, time() + self::QUOTE_RECEIPT_TTL) : '';
+            if (!$receipt) {
                 echo '<p>' . esc_html__('JussPay offer verification failed.', 'jusspay') . '</p>';
                 return;
             }
-            echo '<p><strong>' . esc_html(sprintf('$%.2f first month, then $%.2f per %s.', $first, $renewal, $interval)) . '</strong></p>';
+            echo '<p><strong>' . esc_html(sprintf('$%.2f first month, then $%.2f per %s.',
+                $quote['firstInvoiceAmountMinor'] / 100, $quote['renewalAmountMinor'] / 100, $quote['interval'])) . '</strong></p>';
+            echo '<input type="hidden" name="jusspay_quote_receipt" value="' . esc_attr($receipt) . '">';
             echo '<p><label><input type="checkbox" name="jusspay_intro_consent" value="yes" required> ';
             echo wp_kses_post(sprintf(
                 __('I accept the <a href="%s" target="_blank" rel="noopener">terms</a> and automatic renewal shown above.', 'jusspay'),
-                $terms
+                esc_url($quote['termsUrl'])
             ));
             echo '</label></p>';
         }
 
         private function renewal_consent_submitted() {
-            return !empty($_POST['jusspay_intro_consent']) &&
-                wc_clean(wp_unslash($_POST['jusspay_intro_consent'])) === 'yes';
+            $consent = $_POST['jusspay_intro_consent'] ?? null;
+            return is_string($consent) && wp_unslash($consent) === 'yes';
         }
 
         public function validate_fields() {
             if (!$this->renewal_consent_submitted()) {
                 wc_add_notice(__('Accept the JussPay renewal terms to continue.', 'jusspay'), 'error');
+                return false;
+            }
+            if (!$this->submitted_quote_receipt()) {
+                wc_add_notice(__('The JussPay offer expired. Refresh checkout and review the renewal terms again.', 'jusspay'), 'error');
                 return false;
             }
             return true;
@@ -252,22 +311,22 @@ add_action('plugins_loaded', function () {
                 wc_add_notice($offer->get_error_message(), 'error');
                 return array('result' => 'failure');
             }
+            $quote = $this->normalized_quote($offer, $context['product']);
+            if (!$this->matches_displayed_quote($context, $quote)) {
+                wc_add_notice(__('The JussPay offer changed or expired. Refresh checkout and review the renewal terms again.', 'jusspay'), 'error');
+                return array('result' => 'failure');
+            }
             $consent = array(
                 'acceptsTerms' => true,
                 'acceptsAutomaticRenewal' => true,
-                'firstInvoiceAmountMinor' => (int) ($offer['introOffer']['firstInvoiceAmountMinor'] ?? 0),
-                'renewalAmountMinor' => (int) ($offer['unitAmount'] ?? 0),
-                'interval' => sanitize_key((string) ($offer['interval'] ?? '')),
-                'termsUrl' => esc_url_raw((string) ($offer['termsUrl'] ?? '')),
+                'firstInvoiceAmountMinor' => $quote['firstInvoiceAmountMinor'],
+                'renewalAmountMinor' => $quote['renewalAmountMinor'],
+                'interval' => $quote['interval'],
+                'termsUrl' => $quote['termsUrl'],
             );
-            if ($consent['firstInvoiceAmountMinor'] !== 100 || $consent['renewalAmountMinor'] <= 0 ||
-                $consent['interval'] !== 'month' || !$consent['termsUrl']) {
-                wc_add_notice(__('JussPay offer verification failed.', 'jusspay'), 'error');
-                return array('result' => 'failure');
-            }
             $currency = strtolower((string) $order->get_currency());
             $order_minor = (int) round(((float) $order->get_total()) * 100);
-            if ($currency !== strtolower((string) ($offer['currency'] ?? '')) ||
+            if ($currency !== $quote['currency'] ||
                 $order_minor !== $consent['firstInvoiceAmountMinor'] ||
                 (float) $order->get_total_tax() !== 0.0 ||
                 (float) $order->get_shipping_total() !== 0.0 ||

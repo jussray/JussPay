@@ -78,3 +78,27 @@ test('Woo one-item contract never integer-truncates a fractional quantity',()=>{
   assert.match(source,/is_numeric\(\$quantity\)\s*&&\s*\(float\) \$quantity === 1\.0/);
   assert.doesNotMatch(source,/\(int\)[^;\n]*quantity/);
 });
+
+test('Woo checkout independently verifies the fresh quote against the signed displayed receipt',()=>{
+  const render=source.slice(source.indexOf('public function payment_fields'),source.indexOf('private function renewal_consent_submitted'));
+  const checkout=source.slice(source.indexOf('public function process_payment'),source.indexOf('public function reconcile_order'));
+  assert.match(render,/\$this->quote_receipt\(\$context, \$quote, time\(\) \+ self::QUOTE_RECEIPT_TTL\)/);
+  assert.ok(render.includes('name="jusspay_quote_receipt"'));
+  assert.match(render,/\$quote\['firstInvoiceAmountMinor'\]/);
+  assert.match(render,/\$quote\['renewalAmountMinor'\]/);
+  assert.match(checkout,/\$this->bridge_request\('offer', \$context\)/);
+  assert.match(checkout,/\$this->matches_displayed_quote\(\$context, \$quote\)/);
+  assert.ok(checkout.indexOf('matches_displayed_quote') < checkout.indexOf("bridge_request('checkout'"));
+  assert.match(checkout,/'introConsent' => \$consent/);
+});
+
+test('Woo displayed quote receipt is short-lived, fixed-length and bound to its full context',()=>{
+  assert.match(source,/const QUOTE_RECEIPT_TTL = 900;/);
+  assert.match(source,/jusspay-woo-displayed-quote:v1:/);
+  assert.match(source,/\$this->api_origin\(\), \$context\['product'\], \$context\['customerRef'\], \$expires, \$quote/);
+  assert.match(source,/\$expires <= \$now \|\| \$expires > \$now \+ self::QUOTE_RECEIPT_TTL/);
+  assert.match(source,/hash_equals\(\$expected, \$receipt\)/);
+  assert.match(source,/'currency' => \$currency/);
+  assert.match(source,/'termsUrl' => \$terms/);
+  assert.doesNotMatch(source,/set_transient|WC\(\)->session->set/);
+});
