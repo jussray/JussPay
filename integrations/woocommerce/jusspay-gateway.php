@@ -253,6 +253,16 @@ add_action('plugins_loaded', function () {
                 wc_add_notice(__('JussPay offer verification failed.', 'jusspay'), 'error');
                 return array('result' => 'failure');
             }
+            $currency = strtolower((string) $order->get_currency());
+            $order_minor = (int) round(((float) $order->get_total()) * 100);
+            if ($currency !== strtolower((string) ($offer['currency'] ?? '')) ||
+                $order_minor !== $consent['firstInvoiceAmountMinor'] ||
+                (float) $order->get_total_tax() !== 0.0 ||
+                (float) $order->get_shipping_total() !== 0.0 ||
+                (float) $order->get_discount_total() !== 0.0) {
+                wc_add_notice(__('Woo order totals do not match the JussPay first-invoice contract.', 'jusspay'), 'error');
+                return array('result' => 'failure');
+            }
             $checkout = $this->bridge_request('checkout', array(
                 'product' => $context['product'],
                 'customerRef' => $context['customerRef'],
