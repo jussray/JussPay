@@ -26,3 +26,9 @@ Do not expose private service tokens to browsers, enable charges from this docum
 ## Verification
 
 Run `npm run check` and `npm test` against the exact candidate commit. The v1 regression tests cover route/response parity, disabled-payment behavior, protected-route behavior, method validation, excluded routes, and product-specific bridge compatibility. The existing full suite remains required. A green source test run alone does not prove deployed availability, payment processing, or fulfillment.
+
+Local service-binding regression coverage also exercises verified identity, body/query forwarding, server-priced order persistence, deduplication, and cross-account denial. These fixtures never call Stripe.
+
+## Release verification
+
+Use the existing protected backend release lane. The read-only production readiness workflow reports whether the canonical Cloudflare `jusspay.jussco.company/v1/*` route targets the core `jusspay` Worker. A passing route check does not prove the serving commit. Independently request `GET /v1/version` and verify a JSON response with the exact released SHA, then verify public catalog output and authorized customer isolation against that same serving version. Keep billing activation and the provider checkout receipt separate. This change does not provision or repoint a Cloudflare route.
