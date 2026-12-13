@@ -47,3 +47,52 @@ test('requires production environment for a public www alias when present', () =
   assert.equal(evaluateDomains([production, alias]).ok, true);
   assert.equal(evaluateDomains([production, {...alias, environment:'preview'}]).ok, false);
 });
+
+test('filtered provider export cannot establish account-wide isolation', async () => {
+  const { auditDomainIsolation } = await import('../scripts/verify-worker-domain-isolation.mjs');
+  const filtered = { success: true, result: [production], result_info: { total_count: 1 } };
+  const report = await auditDomainIsolation({ exported: filtered });
+  assert.equal(report.ok, false);
+  assert.equal(report.inventoryScopeVerified, false);
+  assert.deepEqual(report.violations, []);
+});
+
+test('authoritative check uses only the all-domains Cloudflare endpoint', async () => {
+  const { auditDomainIsolation } = await import('../scripts/verify-worker-domain-isolation.mjs');
+  const accountId = '0123456789abcdef0123456789abcdef';
+  let calls = 0;
+  const r = await auditDomainIsolation({ accountId, token: 'fixture-read-token',
+    fetchProvider: async (url, options) => {
+      calls += 1;
+      assert.equal(url, 'https://api.cloudflare.com/client/v4/accounts/' + accountId + '/workers/domains');
+      assert.equal(options.method, 'GET');
+      assert.equal(options.redirect, 'error');
+      return Response.json({ success: true, result: [production, observedSandbox], result_info: { total_count: 2 } });
+    },
+  });
+  assert.equal(calls, 1);
+  assert.equal(r.ok, false);
+  assert.equal(r.inventoryScopeVerified, true);
+  assert.deepEqual(r.violations.map(v => v.code), ['PUBLIC_SANDBOX_DOMAIN']);
+});
+
+test('read-only provider audit fails closed on a failed or incomplete inventory', async () => {
+  const { auditDomainIsolation } = await import('../scripts/verify-worker-domain-isolation.mjs');
+  const credentials = { accountId: '0123456789abcdef0123456789abcdef', token: 'fixture-read-token' };
+  await assert.rejects(auditDomainIsolation({ ...credentials,
+    fetchProvider: async () => new Response('not printed', { status: 403 }),
+  }), /HTTP 403/);
+  await assert.rejects(auditDomainIsolation({ ...credentials,
+    fetchProvider: async () => Response.json({ success: true, result: [production], result_info: { total_count: 2 } }),
+  }), /incomplete/);
+});
+
+test('complete account-wide read can pass without an unnecessary www custom domain', async () => {
+  const { auditDomainIsolation } = await import('../scripts/verify-worker-domain-isolation.mjs');
+  const report = await auditDomainIsolation({ accountId: '0123456789abcdef0123456789abcdef',
+    token: 'fixture-read-token',
+    fetchProvider: async () => Response.json({ success: true, result: [production], result_info: { total_count: 1 } }),
+  });
+  assert.equal(report.ok, true);
+  assert.equal(report.inventoryScopeVerified, true);
+});
