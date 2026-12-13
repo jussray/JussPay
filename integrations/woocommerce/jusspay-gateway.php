@@ -64,12 +64,6 @@ add_action('plugins_loaded', function () {
                     'default' => 'https://jusspay.jussco.company',
                     'description' => 'Canonical JussPay production origin or the dedicated Woo staging workers.dev origin only.',
                 ),
-                'bridge_key' => array(
-                    'title' => 'Bridge key',
-                    'type' => 'password',
-                    'default' => '',
-                    'description' => 'Prefer JUSSPAY_WOOCOMMERCE_BRIDGE_KEY in wp-config.php. This is a JussPay service key, not a Stripe key.',
-                ),
             );
         }
 
@@ -91,14 +85,23 @@ add_action('plugins_loaded', function () {
         }
 
         private function bridge_key() {
-            $key = defined('JUSSPAY_WOOCOMMERCE_BRIDGE_KEY')
-                ? (string) constant('JUSSPAY_WOOCOMMERCE_BRIDGE_KEY')
-                : (string) $this->get_option('bridge_key', '');
+            if (!defined('JUSSPAY_WOOCOMMERCE_BRIDGE_KEY')) {
+                return '';
+            }
+            $key = (string) constant('JUSSPAY_WOOCOMMERCE_BRIDGE_KEY');
+            return preg_match('/^[A-Za-z0-9_-]{43,128}$/', $key) ? $key : '';
+        }
+
+        private function pseudonym_key() {
+            if (!defined('JUSSPAY_WOOCOMMERCE_PSEUDONYM_KEY')) {
+                return '';
+            }
+            $key = (string) constant('JUSSPAY_WOOCOMMERCE_PSEUDONYM_KEY');
             return preg_match('/^[A-Za-z0-9_-]{43,128}$/', $key) ? $key : '';
         }
 
         private function customer_ref($user_id) {
-            $key = $this->bridge_key();
+            $key = $this->pseudonym_key();
             if (!$key || !$user_id) {
                 return '';
             }
@@ -157,7 +160,7 @@ add_action('plugins_loaded', function () {
         }
 
         public function is_available() {
-            return parent::is_available() && $this->api_origin() && $this->bridge_key() && $this->cart_context();
+            return parent::is_available() && $this->api_origin() && $this->bridge_key() && $this->pseudonym_key() && $this->cart_context();
         }
 
         public function payment_fields() {
