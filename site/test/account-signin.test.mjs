@@ -94,3 +94,47 @@ test('social providers are independently opted in and use the same protected acc
   assert.equal((await worker.fetch(request('/account/session'),enabled)).status,401);
   assert.equal((await worker.fetch(request('/api/account/checkout',{method:'POST'}),enabled)).status,503);
 });
+
+test('keyboard focus follows the verified account, sign-out and session expiry', async () => {
+  const {runInNewContext} = await import('node:vm');
+  const page = await worker.fetch(request('/account'), config);
+  const html = await page.text();
+  const js = await (await worker.fetch(request('/account.js'), config)).text();
+  const observed = [];
+  async function exercise(end) {
+    const elements = new Map(), timers = [];
+    const el = id => {
+      if (!elements.has(id)) elements.set(id,{hidden:false, disabled:false, textContent:'',
+        addEventListener(type,fn){this[type]=fn;},focus(){observed.push(id);}});
+      return elements.get(id);
+    };
+    el('account').hidden=true;
+    const json = data => new Response(JSON.stringify(data),{headers:{'Content-Type':'application/json'}});
+    runInNewContext(js,{document:{getElementById:el},URL,location:new URL(origin+'/account'),
+      fetch:async path => {
+        if(path==='/account/config')return json({url:config.SUPABASE_URL,key:config.SUPABASE_PUBLISHABLE_KEY});
+        if(path===config.SUPABASE_URL+'/auth/v1/token?grant_type=password')
+          return json({access_token:'synthetic.fixture.token',expires_in:300});
+        if(path==='/account/session')return json({authenticated:true,role:'customer'});
+        if(path===config.SUPABASE_URL+'/auth/v1/logout?scope=local')return new Response(null,{status:204});
+        throw Error('Unexpected fixture request');
+      },
+      setTimeout:cb=>(timers.push(cb),timers.length),clearTimeout:()=>{},});
+    await new Promise(setImmediate);
+    const form={elements:{email:{value:'reader@example.test'},password:{value:'synthetic fixture'}}};
+    await el('login').submit({preventDefault(){},currentTarget:form});
+    assert.equal(el('account').hidden,false);
+    assert.equal(el('role').textContent,'Verified customer');
+    assert.equal(el('auth').hidden,true);
+    assert.equal(form.elements.password.value,'');
+    if(end==='logout')await el('logout').click();
+    else timers[0]();
+    assert.equal(el('account').hidden,true);
+    assert.equal(el('auth').hidden,false);
+  }
+  await exercise('logout');
+  await exercise('expired');
+  assert.deepEqual(observed,['accountHeading','signinHeading','accountHeading','signinHeading']);
+  assert.match(html,/<h2 id="accountHeading" tabindex="-1">Verified account<\/h2>/);
+  assert.match(html,/<h2 id="signinHeading" tabindex="-1">Sign in<\/h2>/);
+});

@@ -1,0 +1,10 @@
+{
+  "schema": "jusspay/production-response@v1",
+  "hostname": "jusspay.jussco.company",
+  "versionId": "1b33bac9-1443-47ae-9b54-a9d8fda230c6",
+  "sourceSha256": "a9ee02d4b8caed7673ae3702559880e1a2093691795e6936a6752f8e6779bff7",
+  "responseSha256": "ae2d0705447d6511352511a732e9f558adc751fe482908a101eb0a4941a765c8",
+  "responsiveCssSha256": "2e15433332988944c4a3bd211bc770bb7feb99134b33a25de217aaa110a843c1",
+  "observedAt": "2026-12-11",
+  "note": "Observed anonymous browser navigation response, including edge-injected metadata/analytics. Candidate for review, not release authorization. Any response fingerprint change remains a hard failure. Original HTML asset lock is unchanged. Provider deployment identity must be verified separately."
+}

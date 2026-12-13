@@ -19,7 +19,7 @@ test('Protect live plans are prepared at the founder amounts in the catalog laye
 
 test('Protect live plans stay fail-closed until a gated publish step configures them',async()=>{
   const catalog=await (await worker.fetch(new Request('https://billing.example/catalog'),{})).json();
-  assert.equal(catalog.length,9);
+  assert.equal(catalog.length,Object.keys(PRODUCTS).length - 1);
   const protect=catalog.filter(x=>x.id.startsWith('protect_'));
   assert.equal(protect.length,4);
   for(const entry of protect){

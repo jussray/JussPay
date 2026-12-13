@@ -32,7 +32,7 @@ button:disabled{opacity:.55;cursor:not-allowed}
 <header><a href="/">JussPay</a><span>Secure account</span></header>
 <h1>Welcome to JussPay</h1>
 <p id="status" role="status" aria-live="polite">Checking sign-in availability…</p>
-<section id="auth"><h2>Sign in</h2>
+<section id="auth"><h2 id="signinHeading" tabindex="-1">Sign in</h2>
 <form id="login" action="/account" method="post">
 <label>Email<input name="email" type="email" required autocomplete="username"></label>
 <label>Password<input name="password" type="password" required autocomplete="current-password"></label>
@@ -40,7 +40,7 @@ button:disabled{opacity:.55;cursor:not-allowed}
 </form><p><a href="/account/reset">Forgot password?</a></p>
 <div id="social" hidden><button id="google" type="button" hidden disabled>Sign in with Google</button>
 <button id="apple" type="button" hidden disabled>Sign in with Apple</button></div></section>
-<section id="account" hidden><h2>Verified account</h2><p id="role"></p>
+<section id="account" hidden><h2 id="accountHeading" tabindex="-1">Verified account</h2><p id="role"></p>
 <button id="logout" type="button">Sign out</button></section>
 <p>Payments and subscriptions are not available from this sign-in page.</p>
 </body></html>`;
@@ -85,10 +85,10 @@ async function acceptSession(result){
       throw new Error('Sign-in could not be verified.');
     if(!Number.isFinite(result.expires_in)||result.expires_in<=0)
       throw new Error('Invalid session expiration.');
-    expiryTimer=setTimeout(()=>{clearSession();status('Session expired. Sign in again.');},
+    expiryTimer=setTimeout(()=>{clearSession();status('Session expired. Sign in again.');$('signinHeading').focus();},
       Math.min(result.expires_in*1000,3600000));
     $('role').textContent=identity.role==='founder'?'Verified founder':'Verified customer';
-    $('auth').hidden=true;$('account').hidden=false;status('Signed in successfully.');
+    $('auth').hidden=true;$('account').hidden=false;status('Signed in successfully.');$('accountHeading').focus();
 }
 async function exchangeOAuth(code){
   const raw=sessionStorage.getItem(oauthKey);
@@ -134,7 +134,7 @@ $('login').addEventListener('submit',async event=>{
 });
 $('logout').addEventListener('click',async()=>{
   if(busy)return;controls(true);const previous=token;clearSession();
-  await providerLogout(previous);status('Signed out.');controls(false);
+  await providerLogout(previous);status('Signed out.');controls(false);$('signinHeading').focus();
 });
 (async()=>{
   try{

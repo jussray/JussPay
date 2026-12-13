@@ -12,7 +12,7 @@ const SITE_BILLING = Object.freeze({
 const EXACT_MATCH='exact_match';
 const EXACT_MATCH_ENTITLEMENT='exact_match.membership';
 const exactSandbox=env=>env.STRIPE_LIVE==='false'&&testKey(env)&&env.EXACT_MATCH_SANDBOX_ENABLED==='true';
-export const PRODUCTS = Object.freeze({promptos:'PromptOS',chief:'Chief',thinktank:'Think Tank',sol:'SolContinuity',fcr:'Founder Control Room',exact_match:'Exact Match Engine',protect_one:'Juss Protect Me — Model One',protect_two:'Juss Protect Me 2 — Model Two',protect_one_business:'Juss Protect Me — Model One (Business)',protect_two_business:'Juss Protect Me 2 — Model Two (Business)'});
+export const PRODUCTS = Object.freeze({promptos:'PromptOS',chief:'Chief',thinktank:'Think Tank',sol:'SolContinuity',fcr:'Founder Control Room',exact_match:'Exact Match Engine',protect_one:'Juss Protect Me — Model One',protect_two:'Juss Protect Me 2 — Model Two',protect_one_business:'Juss Protect Me — Model One (Business)',protect_two_business:'Juss Protect Me 2 — Model Two (Business)',storyengine:'StoryEngine'});
 export const PRODUCT_IDS=Object.freeze({promptos:'prod_VZSVPKfsqwNYrQ',chief:'prod_VZSVv3oRoIAd8k',thinktank:'prod_VZSV48t06PDhP6',sol:'prod_VZSVrCa3mDPDtl',fcr:'prod_VZSVoNjmYqE90K'});
 // Protect live plans, prepared for the Juss & Co merchant account (ACCOUNT
 // above) by the founder pricing decision of 2026-11-28: everyday
@@ -34,7 +34,7 @@ export const PROTECT_LIVE_PLANS=Object.freeze({
 export function stripeConfiguration(env){
   if(env.STRIPE_LIVE==='true')return {accountId:ACCOUNT,products:PRODUCT_IDS};
   let config;try{config=JSON.parse(env.TEST_STRIPE_CONFIG||'null');}catch{fail(503,'sandbox_mapping_required');}
-  if(!config || config.approved!==true || !/^acct_[a-zA-Z0-9]+$/.test(config.accountId||'') || typeof config.verificationReceipt!=='string' || !config.verificationReceipt.length || !config.products || Object.entries(config.products).some(([key,id])=>!Object.hasOwn(PRODUCTS,key)||!/^prod_[a-zA-Z0-9]+$/.test(id)))fail(503,'sandbox_mapping_required');
+  if(!config || config.approved!==true || !/^acct_[a-zA-Z0-9]+$/.test(config.accountId||'') || typeof config.verificationReceipt!=='string' || !config.verificationReceipt.length || !config.products || Object.entries(config.products).some(([key,id])=>!Object.hasOwn(PRODUCTS,key)||merchantRoute(key)?.lane!=='core'||!/^prod_[a-zA-Z0-9]+$/.test(id)))fail(503,'sandbox_mapping_required');
   const exact=config.products[EXACT_MATCH];
   if(exactSandbox(env)&&exact&&(
     Object.values(PRODUCT_IDS).includes(exact) ||
@@ -251,6 +251,15 @@ async function thinkTankEntitlementReadback(request,env){
       status:paidThrough?'active':'inactive',...(paidThrough?{paidThrough}:{})});
   }catch{fail(503,'membership_unavailable');}
 }
+// Public contract for app-server integrations; legacy routes remain authoritative.
+// Do not alias provider callbacks, JBH, sandbox-only or merchant-specific routes.
+const REST_V1_METHODS=Object.freeze({
+  '/version':'GET','/health':'GET','/catalog':'GET','/offer':'GET',
+  '/checkout':'POST','/portal':'POST','/entitlements':'GET',
+  '/subscriptions/orders':'POST','/subscriptions/checkout':'POST',
+  '/subscriptions/status':'GET','/subscriptions/entitlement':'GET',
+  '/orders/checkout':'POST'
+});
 export default {async fetch(request,env){try{
   const url=new URL(request.url);
   const siteSandboxRoute=url.pathname.startsWith('/site-sandbox/');
@@ -258,6 +267,18 @@ export default {async fetch(request,env){try{
   if(url.pathname==='/entitlements/fcr')return await fcrEntitlementReadback(request,env);
   const siteBilling=url.pathname.match(/^\/v1\/(promptos|chief)\/(membership|offer|checkout)$/);
   if(siteBilling)return await siteBillingRequest(request,env,siteBilling[1],siteBilling[2]);
+  if(url.pathname==='/v1'||url.pathname.startsWith('/v1/')){
+    const target=url.pathname.slice(3);
+    if(!Object.hasOwn(REST_V1_METHODS,target))return json({error:'not_found'},404);
+    const method=REST_V1_METHODS[target];
+    if(request.method!==method){
+      const response=json({error:'method_not_allowed'},405);
+      response.headers.set('allow',method);
+      return response;
+    }
+    // Only rewrite the routing URL. Preserve the original body, headers and query.
+    url.pathname=target;
+  }
   // Site bridge is deliberately sandbox-only, including when bound to the wrong worker.
   if(siteSandboxRoute){
     if(env.STRIPE_LIVE!=='false'||! /^(?:sk|rk)_test_/.test(env.STRIPE_SECRET_KEY||''))return json({error:'sandbox_only'},503);
