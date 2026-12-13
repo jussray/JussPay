@@ -8,7 +8,7 @@ const product='chief';
 const sessionId='cs_test_woo_fixture';
 const subscriptionId='sub_woo_fixture';
 const customerId='cus_woo_fixture';
-const priceId='price_woo_fixture';
+const priceId='price_woofixture';
 const invoiceId='in_woo_fixture';
 const until=Math.floor(Date.now()/1000)+3600;
 const plan={
@@ -33,7 +33,7 @@ function fixture(overrides={}){
   const state={storage,blockConcurrencyWhile:fn=>fn()};
   const calls=[];
   const env={
-    APPROVED_PLANS:JSON.stringify({[product]:plan}),
+    APPROVED_PLANS:JSON.stringify({[product]:{...plan,priceId:overrides.catalogPriceId??plan.priceId}}),
     STRIPE_LIVE:'false',
     STRIPE_SECRET_KEY:'sk_test_FIXTURE',
     STRIPE_API_VERSION:'test-only',
@@ -137,5 +137,15 @@ test('completed but unpaid checkout remains processing and never writes entitlem
     until:0
   });
   assert.deepEqual(f.calls,[`/v1/checkout/sessions/${sessionId}`]);
+  assert.equal(await f.storage.get(`subscription:${subscriptionId}`),undefined);
+});
+
+test('malformed catalog price ID fails closed before any provider call',async()=>{
+  const f=fixture({catalogPriceId:'price_woo_fixture'});
+  await f.seed();
+  const response=await f.prove();
+  assert.equal(response.status,503);
+  assert.equal((await response.json()).error,'unapproved_catalog');
+  assert.deepEqual(f.calls,[]);
   assert.equal(await f.storage.get(`subscription:${subscriptionId}`),undefined);
 });
