@@ -98,7 +98,8 @@ test('exact Woo checkout proof verifies the exact paid Stripe session and subscr
   const f=fixture();
   await f.seed();
   const response=await f.prove();
-  assert.equal(response.status,200);
+  const diagnostic=await response.clone().text();
+  assert.equal(response.status,200,diagnostic);
   const body=await response.json();
   assert.equal(body.product,product);
   assert.equal(body.checkoutSessionId,sessionId);
@@ -119,7 +120,8 @@ test('a different checkout session cannot borrow another session receipt',async(
   const f=fixture();
   await f.seed();
   const response=await f.prove('cs_test_other');
-  assert.equal(response.status,403);
+  const diagnostic=await response.clone().text();
+  assert.equal(response.status,403,diagnostic);
   assert.equal((await response.json()).error,'checkout_session_mismatch');
   assert.deepEqual(f.calls,[]);
 });
@@ -128,7 +130,8 @@ test('completed but unpaid checkout remains processing and never writes entitlem
   const f=fixture({paymentStatus:'unpaid'});
   await f.seed();
   const response=await f.prove();
-  assert.equal(response.status,200);
+  const diagnostic=await response.clone().text();
+  assert.equal(response.status,200,diagnostic);
   assert.deepEqual(await response.json(),{
     product,
     checkoutSessionId:sessionId,
