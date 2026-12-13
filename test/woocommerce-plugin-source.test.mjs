@@ -37,6 +37,7 @@ test('Woo gateway restricts checkout and completion to verified server state',()
 
 test('Woo gateway remote API calls are HTTPS-only and do not follow redirects',()=>{
   assert.match(source,/\(\$parts\['scheme'\] \?\? ''\) !== 'https'/);
+  assert.match(source,/wp_safe_remote_post/);
   assert.match(source,/'redirection' => 0/);
   assert.match(source,/Authorization' => 'Bearer '/);
 });
