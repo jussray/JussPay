@@ -69,8 +69,8 @@ function fixture(overrides={}){
   const calls=[];
   const routeUser=async(env,subject,path,input)=>{
     calls.push({subject,path,input});
-    if(path==='/entitlements')return json({entitlements:[{product:'chief',entitlements:['chief.personal'],until:Math.floor(Date.now()/1000)+3600}]});
-    if(path==='/checkout')return json({url:'https://checkout.stripe.com/c/pay/cs_test_fixture'});
+    if(path==='/checkout-proof')return json({product:'chief',checkoutSessionId:input.checkoutSessionId,status:'active',entitlements:['chief.personal'],until:Math.floor(Date.now()/1000)+3600});
+    if(path==='/checkout')return json({url:'https://checkout.stripe.com/c/pay/cs_test_fixture',checkoutSessionId:'cs_test_fixture'});
     throw new Error('unexpected route '+path);
   };
   const handle=createWooCommerceBridge({
@@ -141,6 +141,7 @@ test('checkout binds identity and return URL to trusted configuration, not reque
   assert.equal(body.product,'chief');
   assert.equal(body.orderId,'123');
   assert.equal(body.url,'https://checkout.stripe.com/c/pay/cs_test_fixture');
+  assert.equal(body.checkoutSessionId,'cs_test_fixture');
   assert.match(body.checkoutReceipt,/^[A-Za-z0-9_-]{43}$/);
   assert.equal(h.calls.length,1);
   assert.deepEqual(h.calls[0],{
@@ -154,23 +155,29 @@ test('checkout binds identity and return URL to trusted configuration, not reque
   });
 });
 
-test('membership requires an order-bound checkout receipt before entitlement can complete Woo order',async()=>{
+test('membership requires the exact order-bound Stripe checkout session proof',async()=>{
   const h=fixture();
   const checkout=await h.handle(request('checkout',{product:'chief',customerRef:CUSTOMER,orderId:'123',introConsent:consent}),environment(),'checkout');
-  const receipt=(await checkout.json()).checkoutReceipt;
+  const started=await checkout.json();
   h.calls.length=0;
-  const response=await h.handle(request('membership',{product:'chief',customerRef:CUSTOMER,orderId:'123',checkoutReceipt:receipt}),environment(),'membership');
+  const proof={product:'chief',customerRef:CUSTOMER,orderId:'123',checkoutSessionId:started.checkoutSessionId,checkoutReceipt:started.checkoutReceipt};
+  const response=await h.handle(request('membership',proof),environment(),'membership');
   assert.equal(response.status,200);
   const body=await response.json();
   assert.equal(body.product,'chief');
   assert.equal(body.status,'active');
   assert.match(body.paidThrough,/^\d{4}-\d{2}-\d{2}T/);
   assert.equal(h.calls.length,1);
-  assert.equal(h.calls[0].path,'/entitlements');
+  assert.equal(h.calls[0].path,'/checkout-proof');
+  assert.deepEqual(h.calls[0].input,{product:'chief',checkoutSessionId:'cs_test_fixture'});
 
-  const replay=await h.handle(request('membership',{product:'chief',customerRef:CUSTOMER,orderId:'124',checkoutReceipt:receipt}),environment(),'membership');
+  const replay=await h.handle(request('membership',{...proof,orderId:'124'}),environment(),'membership');
   assert.equal(replay.status,403);
   assert.equal((await replay.json()).error,'checkout_receipt_mismatch');
+
+  const sessionSwap=await h.handle(request('membership',{...proof,checkoutSessionId:'cs_test_other'}),environment(),'membership');
+  assert.equal(sessionSwap.status,403);
+  assert.equal((await sessionSwap.json()).error,'checkout_receipt_mismatch');
 });
 
 test('bridge rejects unapproved products and unsafe configured return origins',async()=>{
