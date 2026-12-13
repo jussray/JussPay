@@ -1,0 +1,336 @@
+<?php
+/**
+ * Plugin Name: JussPay for WooCommerce
+ * Description: Routes approved WooCommerce subscription checkout through the JussPay server without exposing Stripe credentials to WordPress.
+ * Version: 0.1.0
+ * Author: Juss & Co
+ * Requires Plugins: woocommerce
+ */
+
+if (!defined('ABSPATH')) {
+    exit;
+}
+
+add_action('plugins_loaded', function () {
+    if (!class_exists('WC_Payment_Gateway')) {
+        return;
+    }
+
+    final class WC_Gateway_JussPay extends WC_Payment_Gateway {
+        const PRODUCT_META = '_jusspay_product';
+        const CUSTOMER_META = '_jusspay_customer_ref';
+        const RECONCILE_META = '_jusspay_reconcile_attempts';
+
+        public function __construct() {
+            $this->id = 'jusspay';
+            $this->method_title = 'JussPay';
+            $this->method_description = 'Hosted JussPay checkout for approved WooCommerce products. Stripe credentials stay in JussPay.';
+            $this->has_fields = true;
+            $this->supports = array('products');
+
+            $this->init_form_fields();
+            $this->init_settings();
+
+            $this->title = $this->get_option('title', 'JussPay');
+            $this->description = $this->get_option('description', 'Secure hosted checkout powered by JussPay.');
+            $this->enabled = $this->get_option('enabled', 'no');
+
+            add_action('woocommerce_update_options_payment_gateways_' . $this->id, array($this, 'process_admin_options'));
+        }
+
+        public function init_form_fields() {
+            $this->form_fields = array(
+                'enabled' => array(
+                    'title' => 'Enable JussPay',
+                    'type' => 'checkbox',
+                    'label' => 'Enable hosted JussPay checkout',
+                    'default' => 'no',
+                ),
+                'title' => array(
+                    'title' => 'Title',
+                    'type' => 'text',
+                    'default' => 'JussPay',
+                ),
+                'description' => array(
+                    'title' => 'Description',
+                    'type' => 'textarea',
+                    'default' => 'Secure hosted checkout powered by JussPay.',
+                ),
+                'api_base' => array(
+                    'title' => 'JussPay API origin',
+                    'type' => 'text',
+                    'default' => 'https://jusspay.jussco.company',
+                    'description' => 'HTTPS origin only. Production credentials stay in JussPay.',
+                ),
+                'bridge_key' => array(
+                    'title' => 'Bridge key',
+                    'type' => 'password',
+                    'default' => '',
+                    'description' => 'Prefer JUSSPAY_WOOCOMMERCE_BRIDGE_KEY in wp-config.php. This is a JussPay service key, not a Stripe key.',
+                ),
+            );
+        }
+
+        private function api_origin() {
+            $value = untrailingslashit(trim((string) $this->get_option('api_base', 'https://jusspay.jussco.company')));
+            $parts = wp_parse_url($value);
+            if (!is_array($parts) || ($parts['scheme'] ?? '') !== 'https' || empty($parts['host']) ||
+                isset($parts['user']) || isset($parts['pass']) || isset($parts['port']) ||
+                !empty($parts['query']) || !empty($parts['fragment']) ||
+                (!empty($parts['path']) && $parts['path'] !== '/')) {
+                return '';
+            }
+            return 'https://' . strtolower($parts['host']);
+        }
+
+        private function bridge_key() {
+            $key = defined('JUSSPAY_WOOCOMMERCE_BRIDGE_KEY')
+                ? (string) constant('JUSSPAY_WOOCOMMERCE_BRIDGE_KEY')
+                : (string) $this->get_option('bridge_key', '');
+            return preg_match('/^[A-Za-z0-9_-]{43,128}$/', $key) ? $key : '';
+        }
+
+        private function customer_ref($user_id) {
+            $key = $this->bridge_key();
+            if (!$key || !$user_id) {
+                return '';
+            }
+            return rtrim(strtr(base64_encode(hash_hmac('sha256', 'wp-user:' . (string) $user_id, $key, true)), '+/', '-_'), '=');
+        }
+
+        private function product_slug($product_id) {
+            $slug = sanitize_key((string) get_post_meta($product_id, self::PRODUCT_META, true));
+            return preg_match('/^[a-z0-9_]{1,80}$/', $slug) ? $slug : '';
+        }
+
+        private function cart_context() {
+            if (!is_user_logged_in() || !WC()->cart) {
+                return null;
+            }
+            $items = array_values(WC()->cart->get_cart());
+            if (count($items) !== 1 || (int) ($items[0]['quantity'] ?? 0) !== 1) {
+                return null;
+            }
+            $product_id = (int) ($items[0]['product_id'] ?? 0);
+            $product = $this->product_slug($product_id);
+            $customer_ref = $this->customer_ref(get_current_user_id());
+            if (!$product || !$customer_ref) {
+                return null;
+            }
+            return array('product' => $product, 'customerRef' => $customer_ref);
+        }
+
+        private function bridge_request($operation, $body) {
+            $origin = $this->api_origin();
+            $key = $this->bridge_key();
+            if (!$origin || !$key || !in_array($operation, array('offer', 'checkout', 'membership'), true)) {
+                return new WP_Error('jusspay_unavailable', 'JussPay is not configured.');
+            }
+            $response = wp_remote_post($origin . '/v1/woocommerce/' . $operation, array(
+                'timeout' => 12,
+                'redirection' => 0,
+                'headers' => array(
+                    'Authorization' => 'Bearer ' . $key,
+                    'Content-Type' => 'application/json',
+                    'Accept' => 'application/json',
+                ),
+                'body' => wp_json_encode($body),
+                'data_format' => 'body',
+            ));
+            if (is_wp_error($response)) {
+                return new WP_Error('jusspay_unavailable', 'JussPay could not be reached.');
+            }
+            $status = (int) wp_remote_retrieve_response_code($response);
+            $decoded = json_decode((string) wp_remote_retrieve_body($response), true);
+            if ($status < 200 || $status >= 300 || !is_array($decoded)) {
+                $code = is_array($decoded) && !empty($decoded['error']) ? sanitize_key($decoded['error']) : 'bridge_error';
+                return new WP_Error('jusspay_' . $code, 'JussPay checkout is unavailable.');
+            }
+            return $decoded;
+        }
+
+        public function is_available() {
+            return parent::is_available() && $this->api_origin() && $this->bridge_key() && $this->cart_context();
+        }
+
+        public function payment_fields() {
+            if ($this->description) {
+                echo wpautop(wp_kses_post($this->description));
+            }
+            $context = $this->cart_context();
+            if (!$context) {
+                echo '<p>' . esc_html__('JussPay requires one approved product and a signed-in customer.', 'jusspay') . '</p>';
+                return;
+            }
+            $offer = $this->bridge_request('offer', $context);
+            if (is_wp_error($offer)) {
+                echo '<p>' . esc_html($offer->get_error_message()) . '</p>';
+                return;
+            }
+            $first = isset($offer['introOffer']['firstInvoiceAmountMinor']) ? ((int) $offer['introOffer']['firstInvoiceAmountMinor']) / 100 : null;
+            $renewal = isset($offer['unitAmount']) ? ((int) $offer['unitAmount']) / 100 : null;
+            $interval = sanitize_text_field((string) ($offer['interval'] ?? 'month'));
+            $terms = esc_url((string) ($offer['termsUrl'] ?? ''));
+            if ($first === null || $renewal === null || !$terms) {
+                echo '<p>' . esc_html__('JussPay offer verification failed.', 'jusspay') . '</p>';
+                return;
+            }
+            echo '<p><strong>' . esc_html(sprintf('$%.2f first month, then $%.2f per %s.', $first, $renewal, $interval)) . '</strong></p>';
+            echo '<p><label><input type="checkbox" name="jusspay_intro_consent" value="yes" required> ';
+            echo wp_kses_post(sprintf(
+                __('I accept the <a href="%s" target="_blank" rel="noopener">terms</a> and automatic renewal shown above.', 'jusspay'),
+                $terms
+            ));
+            echo '</label></p>';
+        }
+
+        public function validate_fields() {
+            if (empty($_POST['jusspay_intro_consent']) || wc_clean(wp_unslash($_POST['jusspay_intro_consent'])) !== 'yes') {
+                wc_add_notice(__('Accept the JussPay renewal terms to continue.', 'jusspay'), 'error');
+                return false;
+            }
+            return true;
+        }
+
+        private function order_context($order) {
+            if (!$order || (int) $order->get_customer_id() !== (int) get_current_user_id()) {
+                return null;
+            }
+            $items = array_values($order->get_items('line_item'));
+            if (count($items) !== 1 || (int) $items[0]->get_quantity() !== 1) {
+                return null;
+            }
+            $product = $items[0]->get_product();
+            if (!$product) {
+                return null;
+            }
+            $slug = $this->product_slug($product->get_id());
+            $customer_ref = $this->customer_ref($order->get_customer_id());
+            return $slug && $customer_ref ? array('product' => $slug, 'customerRef' => $customer_ref) : null;
+        }
+
+        public function process_payment($order_id) {
+            $order = wc_get_order($order_id);
+            $context = $this->order_context($order);
+            if (!$context) {
+                wc_add_notice(__('JussPay order validation failed.', 'jusspay'), 'error');
+                return array('result' => 'failure');
+            }
+            $offer = $this->bridge_request('offer', $context);
+            if (is_wp_error($offer)) {
+                wc_add_notice($offer->get_error_message(), 'error');
+                return array('result' => 'failure');
+            }
+            $consent = array(
+                'acceptsTerms' => true,
+                'acceptsAutomaticRenewal' => true,
+                'firstInvoiceAmountMinor' => (int) ($offer['introOffer']['firstInvoiceAmountMinor'] ?? 0),
+                'renewalAmountMinor' => (int) ($offer['unitAmount'] ?? 0),
+                'interval' => sanitize_key((string) ($offer['interval'] ?? '')),
+                'termsUrl' => esc_url_raw((string) ($offer['termsUrl'] ?? '')),
+            );
+            if ($consent['firstInvoiceAmountMinor'] !== 100 || $consent['renewalAmountMinor'] <= 0 ||
+                $consent['interval'] !== 'month' || !$consent['termsUrl']) {
+                wc_add_notice(__('JussPay offer verification failed.', 'jusspay'), 'error');
+                return array('result' => 'failure');
+            }
+            $checkout = $this->bridge_request('checkout', array(
+                'product' => $context['product'],
+                'customerRef' => $context['customerRef'],
+                'orderId' => (string) $order->get_id(),
+                'introConsent' => $consent,
+            ));
+            if (is_wp_error($checkout)) {
+                wc_add_notice($checkout->get_error_message(), 'error');
+                return array('result' => 'failure');
+            }
+            $url = esc_url_raw((string) ($checkout['url'] ?? ''));
+            $parts = wp_parse_url($url);
+            if (!is_array($parts) || ($parts['scheme'] ?? '') !== 'https' || ($parts['host'] ?? '') !== 'checkout.stripe.com') {
+                wc_add_notice(__('JussPay returned an invalid checkout destination.', 'jusspay'), 'error');
+                return array('result' => 'failure');
+            }
+            $order->update_meta_data(self::PRODUCT_META, $context['product']);
+            $order->update_meta_data(self::CUSTOMER_META, $context['customerRef']);
+            $order->update_meta_data(self::RECONCILE_META, 0);
+            $order->update_status('on-hold', __('Awaiting verified JussPay entitlement.', 'jusspay'));
+            $order->save();
+            if (!wp_next_scheduled('jusspay_reconcile_order', array($order->get_id()))) {
+                wp_schedule_single_event(time() + 60, 'jusspay_reconcile_order', array($order->get_id()));
+            }
+            return array('result' => 'success', 'redirect' => $url);
+        }
+
+        public function reconcile_order($order_id) {
+            $order = wc_get_order($order_id);
+            if (!$order || $order->is_paid()) {
+                return;
+            }
+            $product = sanitize_key((string) $order->get_meta(self::PRODUCT_META, true));
+            $customer_ref = (string) $order->get_meta(self::CUSTOMER_META, true);
+            if (!preg_match('/^[a-z0-9_]{1,80}$/', $product) || !preg_match('/^[A-Za-z0-9_-]{32,96}$/', $customer_ref)) {
+                return;
+            }
+            $membership = $this->bridge_request('membership', array('product' => $product, 'customerRef' => $customer_ref));
+            if (!is_wp_error($membership) && ($membership['status'] ?? '') === 'active') {
+                $order->payment_complete('jusspay-entitlement');
+                $order->add_order_note(__('JussPay entitlement verified.', 'jusspay'));
+                return;
+            }
+            $attempts = min(5, (int) $order->get_meta(self::RECONCILE_META, true) + 1);
+            $order->update_meta_data(self::RECONCILE_META, $attempts);
+            $order->save();
+            if ($attempts < 5 && !wp_next_scheduled('jusspay_reconcile_order', array($order->get_id()))) {
+                wp_schedule_single_event(time() + (60 * $attempts), 'jusspay_reconcile_order', array($order->get_id()));
+            }
+        }
+    }
+
+    add_filter('woocommerce_payment_gateways', function ($gateways) {
+        $gateways[] = 'WC_Gateway_JussPay';
+        return $gateways;
+    });
+
+    add_action('jusspay_reconcile_order', function ($order_id) {
+        $gateways = WC()->payment_gateways()->payment_gateways();
+        if (isset($gateways['jusspay']) && $gateways['jusspay'] instanceof WC_Gateway_JussPay) {
+            $gateways['jusspay']->reconcile_order((int) $order_id);
+        }
+    });
+
+    add_action('template_redirect', function () {
+        if (empty($_GET['jusspay_return']) || empty($_GET['order_id']) || !is_user_logged_in()) {
+            return;
+        }
+        $order_id = absint($_GET['order_id']);
+        $order = wc_get_order($order_id);
+        if (!$order || (int) $order->get_customer_id() !== (int) get_current_user_id()) {
+            return;
+        }
+        $gateways = WC()->payment_gateways()->payment_gateways();
+        if (isset($gateways['jusspay']) && $gateways['jusspay'] instanceof WC_Gateway_JussPay) {
+            $gateways['jusspay']->reconcile_order($order_id);
+        }
+        wp_safe_redirect($order->get_checkout_order_received_url());
+        exit;
+    });
+
+    add_action('woocommerce_product_options_general_product_data', function () {
+        woocommerce_wp_text_input(array(
+            'id' => WC_Gateway_JussPay::PRODUCT_META,
+            'label' => __('JussPay product slug', 'jusspay'),
+            'description' => __('Server-approved JussPay product key, for example chief or promptos.', 'jusspay'),
+            'desc_tip' => true,
+        ));
+    });
+
+    add_action('woocommerce_admin_process_product_object', function ($product) {
+        if (!isset($_POST[WC_Gateway_JussPay::PRODUCT_META])) {
+            return;
+        }
+        $value = sanitize_key(wp_unslash($_POST[WC_Gateway_JussPay::PRODUCT_META]));
+        if ($value === '' || preg_match('/^[a-z0-9_]{1,80}$/', $value)) {
+            $product->update_meta_data(WC_Gateway_JussPay::PRODUCT_META, $value);
+        }
+    });
+});
