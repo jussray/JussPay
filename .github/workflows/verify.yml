@@ -17,6 +17,8 @@ jobs:
           node-version: '22'
       - name: Validate WooCommerce PHP gateway syntax
         run: php -l integrations/woocommerce/jusspay-gateway.php
+      - name: Test WooCommerce order reconciliation
+        run: php test/woocommerce-order-reconcile.php
       - run: npm run check
       - run: npm test
       - name: Dry-run dedicated WooCommerce sandbox bundle

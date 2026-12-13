@@ -114,3 +114,9 @@ checkout, webhook, independent release identity, and signed-in entitlement.
 - Read-only Cloudflare provider evidence: Worker `jusspay` release binding matches main `fe86d75d7fbc08ef9790cfbe54c07d217bb033e4` and `/v1/*` is routed there; `PAYMENTS_ENABLED=false`, `STRIPE_LIVE=false`, `APPROVED_PLANS={}`. This is deployment/configuration evidence, not a customer payment or successful webhook proof.
 - Juss & Co issue #124 has a sanitized cross-repository receipt. No email content, personally identifying customer information, credentials or private manuscript was copied into source.
 - Next gates: exact-head `npm run check && npm test` and security CI; independent review; separately authorized exact-base/head merge. Before paid StoryEngine benefits, prove shared global identity, creator tenant boundaries, approved offer/refund/terms, Stripe test-mode webhook and StoryEngine-side entitlement enforcement. No production payments, deployments, provider configuration or Juss & Co site source were modified in this candidate.
+
+## 2026-12-13: WooCommerce order reconciliation review
+
+- Review parent `2be1c3899d4bb7438b7a4e6d3aa6cbf5fee04503`. The detached fixture found that delayed reconciliation contacted JussPay for cancelled/refunded/reassigned orders and that a failed WooCommerce completion still wrote a success note.
+- Only JussPay orders still on hold may reconcile; only a successful WooCommerce completion with paid status records success. An unsuccessful completion uses the existing bounded retry path. The Verify workflow exercises an isolated PHP regression without credentials or network.
+- Evidence scope: source and mocked checkout/order behavior only. Confirm hosted verification for the review head, then install on the dedicated WordPress staging site with test mode, verify actual payment and cancellation/retry behavior, and review through the protected lane. No payment activation or production deployment is implied.
