@@ -7,7 +7,9 @@ const source=readFileSync(new URL('../integrations/woocommerce/jusspay-gateway.p
 test('Woo gateway never embeds or requests Stripe secret material',()=>{
   assert.doesNotMatch(source,/STRIPE_SECRET_KEY|STRIPE_WEBHOOK_SECRET|sk_live_|sk_test_|whsec_/);
   assert.match(source,/JUSSPAY_WOOCOMMERCE_BRIDGE_KEY/);
-  assert.match(source,/type' => 'password'/);
+  assert.match(source,/JUSSPAY_WOOCOMMERCE_PSEUDONYM_KEY/);
+  assert.doesNotMatch(source,/'bridge_key' => array/);
+  assert.doesNotMatch(source,/type' => 'password'/);
 });
 
 test('Woo gateway uses only the versioned JussPay bridge routes',()=>{
@@ -17,6 +19,7 @@ test('Woo gateway uses only the versioned JussPay bridge routes',()=>{
 });
 
 test('Woo gateway derives a pseudonymous customer reference and never forwards a caller price',()=>{
+  assert.match(source,/private function pseudonym_key\(\)/);
   assert.match(source,/hash_hmac\('sha256', 'jusspay-woo-customer:v1:'/);
   assert.match(source,/customerRef/);
   assert.doesNotMatch(source,/['"](?:amount|price|unitAmount)['"]\s*=>\s*\$order/);
