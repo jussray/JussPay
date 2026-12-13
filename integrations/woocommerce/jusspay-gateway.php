@@ -21,6 +21,7 @@ add_action('plugins_loaded', function () {
         const CUSTOMER_META = '_jusspay_customer_ref';
         const RECONCILE_META = '_jusspay_reconcile_attempts';
         const CHECKOUT_RECEIPT_META = '_jusspay_checkout_receipt';
+        const CHECKOUT_SESSION_META = '_jusspay_checkout_session';
 
         public function __construct() {
             $this->id = 'jusspay';
@@ -260,9 +261,11 @@ add_action('plugins_loaded', function () {
                 return array('result' => 'failure');
             }
             $url = esc_url_raw((string) ($checkout['url'] ?? ''));
+            $session_id = (string) ($checkout['checkoutSessionId'] ?? '');
             $receipt = (string) ($checkout['checkoutReceipt'] ?? '');
-            if (!preg_match('/^[A-Za-z0-9_-]{43}$/', $receipt)) {
-                wc_add_notice(__('JussPay returned an invalid checkout receipt.', 'jusspay'), 'error');
+            if (!preg_match('/^cs_(?:test|live)_[A-Za-z0-9_]+$/', $session_id) ||
+                !preg_match('/^[A-Za-z0-9_-]{43}$/', $receipt)) {
+                wc_add_notice(__('JussPay returned invalid checkout proof.', 'jusspay'), 'error');
                 return array('result' => 'failure');
             }
             $parts = wp_parse_url($url);
@@ -274,6 +277,7 @@ add_action('plugins_loaded', function () {
             $order->update_meta_data(self::CUSTOMER_META, $context['customerRef']);
             $order->update_meta_data(self::RECONCILE_META, 0);
             $order->update_meta_data(self::CHECKOUT_RECEIPT_META, $receipt);
+            $order->update_meta_data(self::CHECKOUT_SESSION_META, $session_id);
             $order->update_status('on-hold', __('Awaiting verified JussPay entitlement.', 'jusspay'));
             $order->save();
             if (!wp_next_scheduled('jusspay_reconcile_order', array($order->get_id()))) {
@@ -292,14 +296,17 @@ add_action('plugins_loaded', function () {
             if (!preg_match('/^[a-z0-9_]{1,80}$/', $product) || !preg_match('/^[A-Za-z0-9_-]{32,96}$/', $customer_ref)) {
                 return;
             }
+            $session_id = (string) $order->get_meta(self::CHECKOUT_SESSION_META, true);
             $receipt = (string) $order->get_meta(self::CHECKOUT_RECEIPT_META, true);
-            if (!preg_match('/^[A-Za-z0-9_-]{43}$/', $receipt)) {
+            if (!preg_match('/^cs_(?:test|live)_[A-Za-z0-9_]+$/', $session_id) ||
+                !preg_match('/^[A-Za-z0-9_-]{43}$/', $receipt)) {
                 return;
             }
             $membership = $this->bridge_request('membership', array(
                 'product' => $product,
                 'customerRef' => $customer_ref,
                 'orderId' => (string) $order->get_id(),
+                'checkoutSessionId' => $session_id,
                 'checkoutReceipt' => $receipt,
             ));
             if (!is_wp_error($membership) && ($membership['status'] ?? '') === 'active') {
