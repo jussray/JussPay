@@ -25,6 +25,15 @@ function parseConfig(env,fail){
   return {key,storeId,origin,returnPath,products:new Set(products)};
 }
 
+function validIntroConsent(value,plan){
+  if(!value||typeof value!=='object'||Array.isArray(value))return false;
+  const keys=['acceptsTerms','acceptsAutomaticRenewal','firstInvoiceAmountMinor','renewalAmountMinor','interval','termsUrl'];
+  if(Object.keys(value).length!==keys.length||!keys.every(key=>Object.hasOwn(value,key)))return false;
+  return value.acceptsTerms===true&&value.acceptsAutomaticRenewal===true&&
+    value.firstInvoiceAmountMinor===100&&value.renewalAmountMinor===plan.unitAmount&&
+    value.interval===plan.interval&&value.termsUrl===plan.termsUrl;
+}
+
 function validBody(input,operation){
   if(!input||typeof input!=='object'||Array.isArray(input))return false;
   const fields=operation==='checkout'
@@ -65,6 +74,7 @@ export function createWooCommerceBridge({
       const catalog=plans(env);
       const plan=Object.hasOwn(catalog,input.product)?catalog[input.product]:null;
       if(!plan)fail(404,'product_not_available');
+      if(operation==='checkout'&&!validIntroConsent(input.introConsent,plan))fail(400,'invalid_renewal_consent');
       const subject='woo:'+config.storeId+':'+input.customerRef;
 
       if(operation==='membership'){
@@ -74,7 +84,9 @@ export function createWooCommerceBridge({
         if(!Array.isArray(payload?.entitlements))fail(503,'membership_unavailable');
         const now=Math.floor(Date.now()/1000);
         const paidThrough=payload.entitlements
-          .filter(row=>row?.product===input.product&&Number.isSafeInteger(row.until)&&row.until>now)
+          .filter(row=>row?.product===input.product&&Array.isArray(row.entitlements)&&Array.isArray(plan.entitlements)&&
+            plan.entitlements.every(entitlement=>row.entitlements.includes(entitlement))&&
+            Number.isSafeInteger(row.until)&&row.until>now)
           .reduce((max,row)=>Math.max(max,row.until),0);
         return json({product:input.product,status:paidThrough?'active':'inactive',
           ...(paidThrough?{paidThrough:new Date(paidThrough*1000).toISOString()}:{})});
