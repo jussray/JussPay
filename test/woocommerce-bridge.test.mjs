@@ -137,11 +137,11 @@ test('checkout binds identity and return URL to trusted configuration, not reque
     introConsent:consent
   }),environment(),'checkout');
   assert.equal(response.status,200);
-  assert.deepEqual(await response.json(),{
-    product:'chief',
-    orderId:'123',
-    url:'https://checkout.stripe.com/c/pay/cs_test_fixture'
-  });
+  const body=await response.json();
+  assert.equal(body.product,'chief');
+  assert.equal(body.orderId,'123');
+  assert.equal(body.url,'https://checkout.stripe.com/c/pay/cs_test_fixture');
+  assert.match(body.checkoutReceipt,/^[A-Za-z0-9_-]{43}$/);
   assert.equal(h.calls.length,1);
   assert.deepEqual(h.calls[0],{
     subject:'woo:jussco-store:'+CUSTOMER,
@@ -154,9 +154,12 @@ test('checkout binds identity and return URL to trusted configuration, not reque
   });
 });
 
-test('membership is read-only and activates only from exact JussPay entitlement state',async()=>{
+test('membership requires an order-bound checkout receipt before entitlement can complete Woo order',async()=>{
   const h=fixture();
-  const response=await h.handle(request('membership',{product:'chief',customerRef:CUSTOMER}),environment(),'membership');
+  const checkout=await h.handle(request('checkout',{product:'chief',customerRef:CUSTOMER,orderId:'123',introConsent:consent}),environment(),'checkout');
+  const receipt=(await checkout.json()).checkoutReceipt;
+  h.calls.length=0;
+  const response=await h.handle(request('membership',{product:'chief',customerRef:CUSTOMER,orderId:'123',checkoutReceipt:receipt}),environment(),'membership');
   assert.equal(response.status,200);
   const body=await response.json();
   assert.equal(body.product,'chief');
@@ -164,6 +167,10 @@ test('membership is read-only and activates only from exact JussPay entitlement 
   assert.match(body.paidThrough,/^\d{4}-\d{2}-\d{2}T/);
   assert.equal(h.calls.length,1);
   assert.equal(h.calls[0].path,'/entitlements');
+
+  const replay=await h.handle(request('membership',{product:'chief',customerRef:CUSTOMER,orderId:'124',checkoutReceipt:receipt}),environment(),'membership');
+  assert.equal(replay.status,403);
+  assert.equal((await replay.json()).error,'checkout_receipt_mismatch');
 });
 
 test('bridge rejects unapproved products and unsafe configured return origins',async()=>{
