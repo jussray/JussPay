@@ -3,6 +3,7 @@ import {handleJbh,JbhOrderBook} from './jbh-orders.mjs';
 import {handleTruthWeaverProof} from './truthweaver-proof.mjs';
 import {handleTruthWeaverSandboxCheckout} from './truthweaver-sandbox-checkout.mjs';
 import {merchantRoute, sandboxAccountConflicts, STRIPE_MERCHANTS} from './merchant-routes.mjs';
+import {createWooCommerceBridge} from './woocommerce-bridge.mjs';
 export {validatePurchase,JbhOrderBook};
 const ACCOUNT = STRIPE_MERCHANTS.jussco.accountId;
 const SITE_BILLING = Object.freeze({
@@ -251,6 +252,8 @@ async function thinkTankEntitlementReadback(request,env){
       status:paidThrough?'active':'inactive',...(paidThrough?{paidThrough}:{})});
   }catch{fail(503,'membership_unavailable');}
 }
+const wooCommerceBridge=createWooCommerceBridge({boundedText,digest,fail,json,introOffer,introEnabled,plans,routeUser});
+
 // Public contract for app-server integrations; legacy routes remain authoritative.
 // Do not alias provider callbacks, JBH, sandbox-only or merchant-specific routes.
 const REST_V1_METHODS=Object.freeze({
@@ -267,6 +270,8 @@ export default {async fetch(request,env){try{
   if(url.pathname==='/entitlements/fcr')return await fcrEntitlementReadback(request,env);
   const siteBilling=url.pathname.match(/^\/v1\/(promptos|chief)\/(membership|offer|checkout)$/);
   if(siteBilling)return await siteBillingRequest(request,env,siteBilling[1],siteBilling[2]);
+  const wooCommerce=url.pathname.match(/^\/v1\/woocommerce\/(offer|checkout|membership)$/);
+  if(wooCommerce)return await wooCommerceBridge(request,env,wooCommerce[1]);
   if(url.pathname==='/v1'||url.pathname.startsWith('/v1/')){
     const target=url.pathname.slice(3);
     if(!Object.hasOwn(REST_V1_METHODS,target))return json({error:'not_found'},404);
