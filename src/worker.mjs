@@ -34,7 +34,7 @@ export const PROTECT_LIVE_PLANS=Object.freeze({
 export function stripeConfiguration(env){
   if(env.STRIPE_LIVE==='true')return {accountId:ACCOUNT,products:PRODUCT_IDS};
   let config;try{config=JSON.parse(env.TEST_STRIPE_CONFIG||'null');}catch{fail(503,'sandbox_mapping_required');}
-  if(!config || config.approved!==true || !/^acct_[a-zA-Z0-9]+$/.test(config.accountId||'') || typeof config.verificationReceipt!=='string' || !config.verificationReceipt.length || !config.products || Object.entries(config.products).some(([key,id])=>!Object.hasOwn(PRODUCTS,key)||!/^prod_[a-zA-Z0-9]+$/.test(id)))fail(503,'sandbox_mapping_required');
+  if(!config || config.approved!==true || !/^acct_[a-zA-Z0-9]+$/.test(config.accountId||'') || typeof config.verificationReceipt!=='string' || !config.verificationReceipt.length || !config.products || Object.entries(config.products).some(([key,id])=>!Object.hasOwn(PRODUCTS,key)||merchantRoute(key)?.lane!=='core'||!/^prod_[a-zA-Z0-9]+$/.test(id)))fail(503,'sandbox_mapping_required');
   const exact=config.products[EXACT_MATCH];
   if(exactSandbox(env)&&exact&&(
     Object.values(PRODUCT_IDS).includes(exact) ||
