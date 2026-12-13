@@ -19,7 +19,7 @@ test('Woo gateway uses only the versioned JussPay bridge routes',()=>{
 });
 
 test('Woo gateway derives a pseudonymous customer reference and never forwards a caller price',()=>{
-  assert.match(source,/hash_hmac\('sha256', 'wp-user:'/);
+  assert.match(source,/hash_hmac\('sha256', 'jusspay-woo-customer:v1:'/);
   assert.match(source,/customerRef/);
   assert.doesNotMatch(source,/['"](?:amount|price|unitAmount)['"]\s*=>\s*\$order/);
   assert.match(source,/firstInvoiceAmountMinor/);
@@ -31,7 +31,9 @@ test('Woo gateway restricts checkout and completion to verified server state',()
   assert.match(source,/is_user_logged_in\(\)/);
   assert.match(source,/checkout\.stripe\.com/);
   assert.match(source,/\['status'\] \?\? ''\) === 'active'/);
-  assert.match(source,/payment_complete\('jusspay-entitlement'\)/);
+  assert.match(source,/CHECKOUT_RECEIPT_META/);
+  assert.match(source,/checkoutReceipt/);
+  assert.match(source,/\$order->payment_complete\(\);/);
   assert.match(source,/wp_safe_redirect/);
   assert.match(source,/#\\/checkout\\/jusspay\\/\\(\\[1-9\\]\\[0-9\\]\\{0,19\\}\\)/);
 });
@@ -41,4 +43,6 @@ test('Woo gateway remote API calls are HTTPS-only and do not follow redirects',(
   assert.match(source,/wp_safe_remote_post/);
   assert.match(source,/'redirection' => 0/);
   assert.match(source,/Authorization' => 'Bearer '/);
+  assert.match(source,/\$host !== 'jusspay\.jussco\.company'/);
+  assert.match(source,/jusspay-woocommerce-sandbox\\\\\.[a-z0-9-]+\\\\\.workers\\\\\.dev/);
 });
