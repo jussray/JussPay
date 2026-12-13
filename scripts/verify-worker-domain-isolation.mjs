@@ -23,8 +23,12 @@ export function evaluateDomains(domains) {
     if (hostname === canonical) canonicalCount++;
     if (service === sandbox) {
       violations.push({code:'PUBLIC_SANDBOX_DOMAIN', hostname, service});
-    } else if ((hostname === canonical || hostname === www) && service !== production) {
-      violations.push({code:'WRONG_PUBLIC_SERVICE', hostname, service});
+    } else if (hostname === canonical || hostname === www) {
+      if (service !== production) {
+        violations.push({code:'WRONG_PUBLIC_SERVICE', hostname, service});
+      } else if (row.environment !== 'production') {
+        violations.push({code:'WRONG_PUBLIC_ENVIRONMENT', hostname, service});
+      }
     }
   }
   if (canonicalCount !== 1) violations.push({code:'MISSING_CANONICAL_DOMAIN', hostname:canonical});
