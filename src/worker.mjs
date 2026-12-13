@@ -251,6 +251,15 @@ async function thinkTankEntitlementReadback(request,env){
       status:paidThrough?'active':'inactive',...(paidThrough?{paidThrough}:{})});
   }catch{fail(503,'membership_unavailable');}
 }
+// Public contract for app-server integrations; legacy routes remain authoritative.
+// Do not alias provider callbacks, JBH, sandbox-only or merchant-specific routes.
+const REST_V1_METHODS=Object.freeze({
+  '/version':'GET','/health':'GET','/catalog':'GET','/offer':'GET',
+  '/checkout':'POST','/portal':'POST','/entitlements':'GET',
+  '/subscriptions/orders':'POST','/subscriptions/checkout':'POST',
+  '/subscriptions/status':'GET','/subscriptions/entitlement':'GET',
+  '/orders/checkout':'POST'
+});
 export default {async fetch(request,env){try{
   const url=new URL(request.url);
   const siteSandboxRoute=url.pathname.startsWith('/site-sandbox/');
@@ -258,6 +267,18 @@ export default {async fetch(request,env){try{
   if(url.pathname==='/entitlements/fcr')return await fcrEntitlementReadback(request,env);
   const siteBilling=url.pathname.match(/^\/v1\/(promptos|chief)\/(membership|offer|checkout)$/);
   if(siteBilling)return await siteBillingRequest(request,env,siteBilling[1],siteBilling[2]);
+  if(url.pathname==='/v1'||url.pathname.startsWith('/v1/')){
+    const target=url.pathname.slice(3);
+    if(!Object.hasOwn(REST_V1_METHODS,target))return json({error:'not_found'},404);
+    const method=REST_V1_METHODS[target];
+    if(request.method!==method){
+      const response=json({error:'method_not_allowed'},405);
+      response.headers.set('allow',method);
+      return response;
+    }
+    // Only rewrite the routing URL. Preserve the original body, headers and query.
+    url.pathname=target;
+  }
   // Site bridge is deliberately sandbox-only, including when bound to the wrong worker.
   if(siteSandboxRoute){
     if(env.STRIPE_LIVE!=='false'||! /^(?:sk|rk)_test_/.test(env.STRIPE_SECRET_KEY||''))return json({error:'sandbox_only'},503);
