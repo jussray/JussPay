@@ -273,7 +273,7 @@ add_action('plugins_loaded', function () {
             }
             $membership = $this->bridge_request('membership', array('product' => $product, 'customerRef' => $customer_ref));
             if (!is_wp_error($membership) && ($membership['status'] ?? '') === 'active') {
-                $order->payment_complete('jusspay-entitlement');
+                $order->payment_complete();
                 $order->add_order_note(__('JussPay entitlement verified.', 'jusspay'));
                 return;
             }
@@ -299,10 +299,14 @@ add_action('plugins_loaded', function () {
     });
 
     add_action('template_redirect', function () {
-        if (empty($_GET['jusspay_return']) || empty($_GET['order_id']) || !is_user_logged_in()) {
+        if (!is_user_logged_in()) {
             return;
         }
-        $order_id = absint($_GET['order_id']);
+        $path = (string) wp_parse_url(wp_unslash($_SERVER['REQUEST_URI'] ?? ''), PHP_URL_PATH);
+        if (!preg_match('#/checkout/jusspay/([1-9][0-9]{0,19})/?$#', $path, $match)) {
+            return;
+        }
+        $order_id = absint($match[1]);
         $order = wc_get_order($order_id);
         if (!$order || (int) $order->get_customer_id() !== (int) get_current_user_id()) {
             return;
