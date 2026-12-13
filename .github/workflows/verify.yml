@@ -2,6 +2,9 @@ name: Verify JussPay
 on:
   push:
   pull_request:
+concurrency:
+  group: ${{ github.workflow }}-${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/Production' || github.ref == 'refs/heads/Deployed' || startsWith(github.ref, 'refs/heads/release')) && github.run_id || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && github.ref != 'refs/heads/Production' && github.ref != 'refs/heads/Deployed' && !startsWith(github.ref, 'refs/heads/release') }}
 permissions:
   contents: read
 jobs:
