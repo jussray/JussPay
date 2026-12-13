@@ -4,6 +4,7 @@ import {createHash} from 'node:crypto';
 import {createWooCommerceBridge} from '../src/woocommerce-bridge.mjs';
 
 const KEY='w'.repeat(48);
+const RECEIPT_KEY='r'.repeat(48);
 const CUSTOMER='c'.repeat(43);
 const plan={
   approved:true,
@@ -48,6 +49,7 @@ function environment(overrides={}){
   return {
     WOOCOMMERCE_BRIDGE_ENABLED:'true',
     WOOCOMMERCE_BRIDGE_KEY:KEY,
+    WOOCOMMERCE_RECEIPT_KEY:RECEIPT_KEY,
     WOOCOMMERCE_STORE_ID:'jussco-store',
     WOOCOMMERCE_ORIGIN:'https://store.example',
     WOOCOMMERCE_RETURN_PATH:'/checkout/jusspay',
@@ -188,5 +190,14 @@ test('bridge rejects unapproved products and unsafe configured return origins',a
   const unsafe=await h.handle(request('offer',{product:'chief',customerRef:CUSTOMER}),environment({WOOCOMMERCE_ORIGIN:'http://store.example'}),'offer');
   assert.equal(unsafe.status,503);
   assert.equal((await unsafe.json()).error,'woocommerce_bridge_unavailable');
+  assert.deepEqual(h.calls,[]);
+});
+
+
+test('bridge auth and checkout receipt signing keys must be distinct',async()=>{
+  const h=fixture();
+  const response=await h.handle(request('offer',{product:'chief',customerRef:CUSTOMER}),environment({WOOCOMMERCE_RECEIPT_KEY:KEY}),'offer');
+  assert.equal(response.status,503);
+  assert.equal((await response.json()).error,'woocommerce_bridge_unavailable');
   assert.deepEqual(h.calls,[]);
 });
