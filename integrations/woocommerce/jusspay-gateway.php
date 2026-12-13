@@ -95,7 +95,7 @@ add_action('plugins_loaded', function () {
             if (!$key || !$user_id) {
                 return '';
             }
-            return rtrim(strtr(base64_encode(hash_hmac('sha256', 'wp-user:' . (string) $user_id, $key, true)), '+/', '-_'), '=');
+            return rtrim(strtr(base64_encode(hash_hmac('sha256', 'jusspay-woo-customer:v1:' . (string) $user_id, $key, true)), '+/', '-_'), '=');
         }
 
         private function product_slug($product_id) {
