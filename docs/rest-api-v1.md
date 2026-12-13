@@ -2,7 +2,9 @@
 
 This additive contract uses the existing Cloudflare billing Worker and its private AUTH and Durable Object bindings. It is intended for authorized app servers, not direct browser requests. It does not change activation settings, merchant verification, account ownership, pricing or payment mode.
 
-| Method | Path | Authentication |
+The table describes authentication **inside the billing Worker**. `None` means no JussPay visitor Bearer token at this layer; it does not mean anonymous production access. Cloudflare Access can reject a request before it reaches the Worker. Use only approved server-to-server access; never place an Access credential in frontend code. A Cloudflare Access HTML response (including HTTP 403) is not REST JSON, a Worker health result, or a billing failure.
+
+| Method | Path | Worker authentication |
 | --- | --- | --- |
 | GET | /v1/version | None |
 | GET | /v1/health | None |
@@ -34,7 +36,7 @@ Local service-binding regression coverage also exercises verified identity, body
 
 ## Release verification
 
-Use the existing protected backend release lane. The read-only production readiness workflow reports whether the canonical Cloudflare `jusspay.jussco.company/v1/*` route targets the core `jusspay` Worker. A passing route check does not prove the serving commit. Independently request `GET /v1/version` and verify a JSON response with the exact released SHA, then verify public catalog output and authorized customer isolation against that same serving version. Keep billing activation and the provider checkout receipt separate. This change does not provision or repoint a Cloudflare route.
+Use the existing protected backend release lane. The read-only production readiness workflow reports whether the canonical Cloudflare `jusspay.jussco.company/v1/*` route targets the core `jusspay` Worker. A passing route check does not prove the serving commit. Independently request `GET /v1/version` from an authorized server lane and check response content type before parsing JSON and verify a JSON response with the exact released SHA, then verify public catalog output and authorized customer isolation against that same serving version. Keep billing activation and the provider checkout receipt separate. This change does not provision or repoint a Cloudflare route.
 
 
 ## WooCommerce bridge
