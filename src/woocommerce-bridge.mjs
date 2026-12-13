@@ -3,9 +3,12 @@ function clean(value){return typeof value==='string'?value.trim():'';}
 function parseConfig(env,fail){
   if(env.WOOCOMMERCE_BRIDGE_ENABLED!=='true')fail(503,'woocommerce_bridge_unavailable');
   const key=clean(env.WOOCOMMERCE_BRIDGE_KEY);
+  const receiptKey=clean(env.WOOCOMMERCE_RECEIPT_KEY);
   const storeId=clean(env.WOOCOMMERCE_STORE_ID);
   const originValue=clean(env.WOOCOMMERCE_ORIGIN);
   if(!/^[A-Za-z0-9_-]{43,128}$/.test(key)||
+     !/^[A-Za-z0-9_-]{43,128}$/.test(receiptKey)||
+     constantEqual(key,receiptKey)||
      !/^[a-z0-9][a-z0-9_-]{0,31}$/.test(storeId))fail(503,'woocommerce_bridge_unavailable');
   let origin;
   try{
@@ -19,7 +22,7 @@ function parseConfig(env,fail){
   if(!Array.isArray(products)||products.length<1||products.length>32||
      products.some(product=>typeof product!=='string'||!/^[a-z0-9_]{1,80}$/.test(product))||
      new Set(products).size!==products.length)fail(503,'woocommerce_bridge_unavailable');
-  return {key,storeId,origin,returnPath:'/checkout/jusspay',products:new Set(products)};
+  return {key,receiptKey,storeId,origin,returnPath:'/checkout/jusspay',products:new Set(products)};
 }
 
 function validIntroConsent(value,plan){
@@ -33,7 +36,7 @@ function validIntroConsent(value,plan){
 
 const receiptEncoder=new TextEncoder();
 async function checkoutReceipt(config,input,checkoutSessionId){
-  const key=await crypto.subtle.importKey('raw',receiptEncoder.encode(config.key),{name:'HMAC',hash:'SHA-256'},false,['sign']);
+  const key=await crypto.subtle.importKey('raw',receiptEncoder.encode(config.receiptKey),{name:'HMAC',hash:'SHA-256'},false,['sign']);
   const payload=JSON.stringify(['jusspay-woocommerce-checkout-v2',config.storeId,input.customerRef,input.product,input.orderId,checkoutSessionId]);
   const signature=new Uint8Array(await crypto.subtle.sign('HMAC',key,receiptEncoder.encode(payload)));
   let binary='';for(const byte of signature)binary+=String.fromCharCode(byte);
