@@ -41,7 +41,7 @@ test('Woo gateway restricts checkout and completion to verified server state',()
   assert.ok(source.includes("'orderId' => (string) $order->get_id()"));
   assert.ok(source.includes("'checkoutSessionId' => $session_id"));
   assert.ok(source.includes("'checkoutReceipt' => $receipt"));
-  assert.match(source,/\$order->payment_complete\(\);/);
+  assert.ok(source.includes('$order->payment_complete($session_id);'));
   assert.match(source,/wp_safe_redirect/);
   assert.ok(source.includes('#/checkout/jusspay/([1-9][0-9]{0,19})/?$#'));
 });
