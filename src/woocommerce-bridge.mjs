@@ -32,9 +32,9 @@ function validIntroConsent(value,plan){
 }
 
 const receiptEncoder=new TextEncoder();
-async function checkoutReceipt(config,input){
+async function checkoutReceipt(config,input,checkoutSessionId){
   const key=await crypto.subtle.importKey('raw',receiptEncoder.encode(config.key),{name:'HMAC',hash:'SHA-256'},false,['sign']);
-  const payload=JSON.stringify(['jusspay-woocommerce-checkout-v1',config.storeId,input.customerRef,input.product,input.orderId]);
+  const payload=JSON.stringify(['jusspay-woocommerce-checkout-v2',config.storeId,input.customerRef,input.product,input.orderId,checkoutSessionId]);
   const signature=new Uint8Array(await crypto.subtle.sign('HMAC',key,receiptEncoder.encode(payload)));
   let binary='';for(const byte of signature)binary+=String.fromCharCode(byte);
   return btoa(binary).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
@@ -50,7 +50,7 @@ function validBody(input,operation){
   const fields=operation==='checkout'
     ? ['product','customerRef','orderId','introConsent']
     : operation==='membership'
-      ? ['product','customerRef','orderId','checkoutReceipt']
+      ? ['product','customerRef','orderId','checkoutSessionId','checkoutReceipt']
       : ['product','customerRef'];
   if(Object.keys(input).length!==fields.length||!fields.every(key=>Object.hasOwn(input,key)))return false;
   if(typeof input.product!=='string'||!/^[a-z0-9_]{1,80}$/.test(input.product))return false;
@@ -59,7 +59,9 @@ function validBody(input,operation){
     if(typeof input.orderId!=='string'||! /^[1-9][0-9]{0,19}$/.test(input.orderId))return false;
   }
   if(operation==='checkout'&&(!input.introConsent||typeof input.introConsent!=='object'||Array.isArray(input.introConsent)))return false;
-  if(operation==='membership'&&(typeof input.checkoutReceipt!=='string'||! /^[A-Za-z0-9_-]{43}$/.test(input.checkoutReceipt)))return false;
+  if(operation==='membership'&&(
+    typeof input.checkoutSessionId!=='string'||!/^cs_(?:test|live)_[A-Za-z0-9_]+$/.test(input.checkoutSessionId)||
+    typeof input.checkoutReceipt!=='string'||! /^[A-Za-z0-9_-]{43}$/.test(input.checkoutReceipt)))return false;
   return true;
 }
 
@@ -92,20 +94,22 @@ export function createWooCommerceBridge({
       const subject='woo:'+config.storeId+':'+input.customerRef;
 
       if(operation==='membership'){
-        const expectedReceipt=await checkoutReceipt(config,input);
+        const expectedReceipt=await checkoutReceipt(config,input,input.checkoutSessionId);
         if(!constantEqual(expectedReceipt,input.checkoutReceipt))fail(403,'checkout_receipt_mismatch');
-        const response=await routeUser(env,subject,'/entitlements',{});
-        if(!response.ok)fail(503,'membership_unavailable');
+        const response=await routeUser(env,subject,'/checkout-proof',{
+          product:input.product,
+          checkoutSessionId:input.checkoutSessionId
+        });
+        if(!response.ok)return response;
         const payload=await response.json();
-        if(!Array.isArray(payload?.entitlements))fail(503,'membership_unavailable');
-        const now=Math.floor(Date.now()/1000);
-        const paidThrough=payload.entitlements
-          .filter(row=>row?.product===input.product&&Array.isArray(row.entitlements)&&Array.isArray(plan.entitlements)&&
-            plan.entitlements.every(entitlement=>row.entitlements.includes(entitlement))&&
-            Number.isSafeInteger(row.until)&&row.until>now)
-          .reduce((max,row)=>Math.max(max,row.until),0);
-        return json({product:input.product,status:paidThrough?'active':'inactive',
-          ...(paidThrough?{paidThrough:new Date(paidThrough*1000).toISOString()}:{})});
+        const exactEntitlements=Array.isArray(payload?.entitlements)&&Array.isArray(plan.entitlements)&&
+          plan.entitlements.length===payload.entitlements.length&&
+          plan.entitlements.every(entitlement=>payload.entitlements.includes(entitlement));
+        const active=payload?.product===input.product&&payload?.checkoutSessionId===input.checkoutSessionId&&
+          payload?.status==='active'&&exactEntitlements&&Number.isSafeInteger(payload?.until)&&
+          payload.until>Math.floor(Date.now()/1000);
+        return json({product:input.product,status:active?'active':'processing',
+          ...(active?{paidThrough:new Date(payload.until*1000).toISOString()}:{})});
       }
 
       if(env.PAYMENTS_ENABLED!=='true'||env.APPROVED_REFUND_POLICY!=='account_hold'||
@@ -127,8 +131,10 @@ export function createWooCommerceBridge({
         checkoutUrl=new URL(body?.url);
         if(checkoutUrl.origin!=='https://checkout.stripe.com'||checkoutUrl.username||checkoutUrl.password)throw new Error();
       }catch{fail(503,'checkout_response_unverified');}
-      return json({product:input.product,orderId:input.orderId,url:checkoutUrl.toString(),
-        checkoutReceipt:await checkoutReceipt(config,input)});
+      const checkoutSessionId=clean(body?.checkoutSessionId);
+      if(!/^cs_(?:test|live)_[A-Za-z0-9_]+$/.test(checkoutSessionId))fail(503,'checkout_response_unverified');
+      return json({product:input.product,orderId:input.orderId,url:checkoutUrl.toString(),checkoutSessionId,
+        checkoutReceipt:await checkoutReceipt(config,input,checkoutSessionId)});
     }catch(error){
       return json({error:error?.status?error.message:'internal_error'},error?.status||500);
     }
