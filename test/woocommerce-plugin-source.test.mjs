@@ -25,6 +25,10 @@ test('Woo gateway derives a pseudonymous customer reference and never forwards a
   assert.doesNotMatch(source,/['"](?:amount|price|unitAmount)['"]\s*=>\s*\$order/);
   assert.match(source,/firstInvoiceAmountMinor/);
   assert.match(source,/renewalAmountMinor/);
+  assert.ok(source.includes('$order_minor !== $consent[\'firstInvoiceAmountMinor\']'));
+  assert.ok(source.includes('$order->get_total_tax()'));
+  assert.ok(source.includes('$order->get_shipping_total()'));
+  assert.ok(source.includes('$order->get_discount_total()'));
   assert.ok(source.includes('private function renewal_consent_submitted()'));
   assert.ok(source.includes("if (!$this->renewal_consent_submitted())"));
 });
