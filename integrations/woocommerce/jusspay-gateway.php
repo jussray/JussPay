@@ -190,8 +190,13 @@ add_action('plugins_loaded', function () {
             echo '</label></p>';
         }
 
+        private function renewal_consent_submitted() {
+            return !empty($_POST['jusspay_intro_consent']) &&
+                wc_clean(wp_unslash($_POST['jusspay_intro_consent'])) === 'yes';
+        }
+
         public function validate_fields() {
-            if (empty($_POST['jusspay_intro_consent']) || wc_clean(wp_unslash($_POST['jusspay_intro_consent'])) !== 'yes') {
+            if (!$this->renewal_consent_submitted()) {
                 wc_add_notice(__('Accept the JussPay renewal terms to continue.', 'jusspay'), 'error');
                 return false;
             }
@@ -216,6 +221,10 @@ add_action('plugins_loaded', function () {
         }
 
         public function process_payment($order_id) {
+            if (!$this->renewal_consent_submitted()) {
+                wc_add_notice(__('Accept the JussPay renewal terms to continue.', 'jusspay'), 'error');
+                return array('result' => 'failure');
+            }
             $order = wc_get_order($order_id);
             $context = $this->order_context($order);
             if (!$context) {
