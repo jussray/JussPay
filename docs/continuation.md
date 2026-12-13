@@ -104,3 +104,12 @@ checkout, webhook, independent release identity, and signed-in entitlement.
 - PR #84, reviewed predecessor `1d1db88d46a07af6e044fa7d9a493f600148a508`: the read-only verifier now rejects overlapping Cloudflare routes outside the reviewed service for every probed path, while retaining unrelated checkout routes. Provider and session JSON reads have explicit byte limits and fail closed.
 - Evidence is limited to repository checks until fresh exact-head CI and independent review. This change does not deploy the public Worker, prove account sign-in or checkout, or authorize billing.
 - Provider readback confirmed the zone-wide alias exists. The exact-host witness now permits that lower-priority fallback when both routes use the same catch-all path; narrower alternate routes remain rejected. No Cloudflare routes were changed.
+
+
+## 2026-12-13: StoryEngine catalog mapping safety candidate
+
+- Source base `fe86d75d7fbc08ef9790cfbe54c07d217bb033e4`. StoryEngine is explicitly listed in the anonymous catalog as `unavailable` with no invented amount, payment link, offer or billing authorization. Its merchant attribution remains `mapping-only` and `activationAuthorized:false`.
+- Synthetic mappings for non-core projects, including StoryEngine, are now rejected by `stripeConfiguration`, even with otherwise syntactically valid sandbox product IDs. Approved-plans validation already rejects non-core billing lanes.
+- Test-first assertions cover the catalog response, no pricing fields, synthetic configuration denial, and failed checkout paths. Catalog-count assertions now derive from the source product registry.
+- **State: AUTHORED, NOT DEPLOYED.** The checked-in tests and source require exact-head CI before approval. Earlier main Worker build failures, including the separate JBH sandbox target, are not resolved by this change.
+- Next: prove `npm run check && npm test` on this exact head, review merchant boundary and Cloudflare build results, obtain normal independent release approval, then verify production catalog and checkout rejection without authorizing charges. Do not enable payment or entitlement switches to prove this mapping.
