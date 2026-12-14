@@ -12,7 +12,7 @@ const SITE_BILLING = Object.freeze({
 const EXACT_MATCH='exact_match';
 const EXACT_MATCH_ENTITLEMENT='exact_match.membership';
 const exactSandbox=env=>env.STRIPE_LIVE==='false'&&testKey(env)&&env.EXACT_MATCH_SANDBOX_ENABLED==='true';
-export const PRODUCTS = Object.freeze({promptos:'PromptOS',chief:'Chief',thinktank:'Think Tank',sol:'SolContinuity',fcr:'Founder Control Room',exact_match:'Exact Match Engine',protect_one:'Juss Protect Me — Model One',protect_two:'Juss Protect Me 2 — Model Two',protect_one_business:'Juss Protect Me — Model One (Business)',protect_two_business:'Juss Protect Me 2 — Model Two (Business)',storyengine:'StoryEngine'});
+export const PRODUCTS = Object.freeze({promptos:'PromptOS',chief:'Chief',thinktank:'Think Tank',sol:'SolContinuity',fcr:'Founder Control Room',exact_match:'Exact Match Engine',protect_one:'Juss Protect Me — Model One',protect_two:'Juss Protect Me 2 — Model Two',protect_one_business:'Juss Protect Me — Model One (Business)',protect_two_business:'Juss Protect Me 2 — Model Two (Business)',storyengine:'StoryEngine',medusa:'Medusa / Athena',gridproof:'GRIDPROOF',watertruth:'WaterTruth'});
 export const PRODUCT_IDS=Object.freeze({promptos:'prod_VZSVPKfsqwNYrQ',chief:'prod_VZSVv3oRoIAd8k',thinktank:'prod_VZSV48t06PDhP6',sol:'prod_VZSVrCa3mDPDtl',fcr:'prod_VZSVoNjmYqE90K'});
 // Protect live plans, prepared for the Juss & Co merchant account (ACCOUNT
 // above) by the founder pricing decision of 2026-11-28: everyday
@@ -369,6 +369,9 @@ export default {async fetch(request,env){try{
   // No ambient cookies, no CORS: app servers call this with a visitor-scoped token.
   const subject=await identity(request,env);
   let input={};if(request.method==='POST'){const text=await boundedText(request,4096);try{input=JSON.parse(text);if(!input || Array.isArray(input) || typeof input!=='object')fail(400,'invalid_json');}catch{fail(400,'invalid_json');}}
+  // Mapping-only listings must not initialize a visitor billing account.
+  if(url.pathname==='/checkout'&&merchantRoute(input.product)?.lane==='mapping-only')
+    return json({error:'product_not_available'},409);
   if(siteSandboxRoute&&url.pathname==='/checkout'){
     const catalog=plans(env);
     if(typeof input.product!=='string'||!Object.hasOwn(catalog,input.product))

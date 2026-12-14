@@ -20,6 +20,8 @@ The company and hair-store payment lanes remain isolated. StoryEngine is mapped 
 ## Runtime contract
 
 - `GET /catalog` and `GET /v1/catalog`: listed products include StoryEngine as **mapping-only, unavailable**. It has no Stripe product ID, approved offer, price or purchasable entitlement. Existing configured offers report `requires_provider_validation`, never provider-ready availability; no prices are invented. Adding the StoryEngine catalog row does not authorize checkout, billing, or application access.
+- GRIDPROOF and WaterTruth are separate mapping-only catalog entries, unavailable in both catalog versions. No offer, price, provider product, entitlement, checkout or payment activation is authorized. These are research-product labels only; no private source links or data are included.
+- Medusa / Athena is a single mapping-only catalog entry, unavailable in both catalog versions. No offer, approved plan, provider product ID, entitlement, or payment activation is established. Customer access and deployment remain separate verification requirements.
 - `POST /checkout`, JSON `{ "product": "promptos" }`: authenticate the visitor, validate an approved recurring Stripe price and expanded active product against server-owned mapping/amount/currency/interval, create or reuse customer/session, return hosted Checkout `url`.
 - `POST /portal`: authenticate the visitor and return their own Stripe-hosted billing portal URL.
 - `GET /entitlements`: authenticate the visitor and return only their current unexpired approved access records. Each product's backend must enforce these records before serving paid functionality; a hidden button is not authorization.
