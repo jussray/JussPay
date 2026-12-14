@@ -42,3 +42,38 @@ test('a fabricated StoryEngine price cannot authorize live or test mode checkout
     assert.equal(response.status, 503);
   }
 });
+
+test('authenticated mapping-only checkout refuses before billing storage or provider calls', async () => {
+  const calls = { auth: 0, billing: 0, provider: 0 };
+  const forbiddenBilling = () => { calls.billing++; throw new Error('unexpected billing access'); };
+  const env = {
+    STRIPE_LIVE: 'false',
+    TEST_STRIPE_CONFIG: JSON.stringify({
+      approved: true, accountId: 'acct_SyntheticStoryFixture',
+      verificationReceipt: 'synthetic-only', products: {}
+    }),
+    STRIPE_SECRET_KEY: 'sk_test_unit',
+    STRIPE_WEBHOOK_SECRET: 'whsec_unit',
+    STRIPE_API_VERSION: 'unit-test-only',
+    APP_ORIGIN: 'https://merchant.example',
+    APPROVED_REFUND_POLICY: 'account_hold',
+    APPROVED_PLANS: '{}',
+    PAYMENTS_ENABLED: 'true',
+    AUTH: { fetch: async () => {
+      calls.auth++;
+      return Response.json({ subject: 'synthetic-user', audience: 'jusspay',
+        expiresAt: Math.floor(Date.now() / 1000) + 60 });
+    }},
+    BILLING: { idFromName: forbiddenBilling, get: forbiddenBilling },
+    STRIPE_FETCH: async () => { calls.provider++; throw new Error('unexpected provider call'); }
+  };
+  for (const path of ['/checkout', '/v1/checkout']) {
+    const response = await worker.fetch(new Request('https://billing.example' + path, {
+      method: 'POST', headers: { authorization: 'Bearer synthetic-token', 'content-type': 'application/json' },
+      body: JSON.stringify({ product: 'storyengine' })
+    }), env);
+    assert.equal(response.status, 409, path);
+    assert.deepEqual(await response.json(), { error: 'product_not_available' });
+  }
+  assert.deepEqual(calls, { auth: 2, billing: 0, provider: 0 });
+});

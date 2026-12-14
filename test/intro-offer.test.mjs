@@ -142,7 +142,7 @@ test('portfolio offers require an account and approved mapped terms, with storef
   for(const id of ['jbh','sweat','sync_party_game','truthweaver','bip','parent_bridge']){
     assert.equal((await offer('product='+id)).status,404);
   }
-  assert.equal((await offer('product=storyengine')).status,503,'mapping-only StoryEngine remains unavailable');
+  assert.equal((await offer('product=storyengine')).status,503,'mapped-only product cannot offer checkout');
   assert.equal((await offer('product=promptos&product=chief')).status,404);
   assert.equal((await offer('product=chief')).status,503);
   s.env.APPROVED_PLANS=JSON.stringify({protect_one:plan});
