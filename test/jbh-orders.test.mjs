@@ -537,6 +537,31 @@ test('sandbox delivery rejects a generic or misbound HTTP 200 and retries until 
 });
 
 
+test('sandbox receipt rejects oversized and malformed UTF-8 acknowledgments before accepting a bounded exact retry',async()=>{
+  let attempts=0;
+  const h=jbhEnv({JBH_PRIVATE_WORKER:{fetch:async request=>{
+    const payload=await request.json();attempts++;
+    const ack=sandboxReceiptAck(payload);
+    if(attempts===1)return Response.json({...ack,padding:'x'.repeat(4096)});
+    if(attempts===2)return new Response(Buffer.concat([
+      Buffer.from(JSON.stringify(ack).slice(0,-1)+',"padding":"'),
+      Buffer.from([255]),Buffer.from('"}')
+    ]),{headers:{'content-type':'application/json'}});
+    return Response.json(ack);
+  }}});
+  const {orderId,sessionId}=await paidOrder(h);
+  const event=completed('evt_sandbox_bounded_ack',sessionId);
+  for(let i=0;i<2;i++){
+    await worker.fetch(await signed(event),h.env);
+    assert.equal((await h.book.state.storage.get('private-receipt:'+orderId)).delivered,false);
+  }
+  await worker.fetch(await signed(event),h.env);
+  const stored=await h.book.state.storage.get('private-receipt:'+orderId);
+  assert.equal(stored.delivered,true);
+  assert.equal(stored.receiverState,'awaiting_owner_review');
+  assert.equal(attempts,3);
+});
+
 // Live-mode behavior is tested only with fake provider responses. No real Stripe calls.
 async function signedReadinessFixture(probe,secret='live-fixture-'+ 'r'.repeat(40)){
   const body={schema:probe.schema,livemode:true,configured:true,checkoutAuthority:'approved-v3',coreReleaseSha:probe.coreReleaseSha,nonce:probe.nonce,releaseSha:'a'.repeat(40)};
