@@ -15,7 +15,7 @@ const hold = Object.freeze({merchant:null, lane:'hold-unverified', activationAut
 const PROJECT_ROUTES = Object.freeze({
   jusspay:core, fcr:core, sol:core, chief:core, thinktank:core, promptos:core, exact_match:core,
   protect_one:core, protect_two:core, protect_one_business:core, protect_two_business:core,
-  storyengine:story, medusa:story, truthweaver:truth, jbh:beauty,
+  storyengine:story, medusa:story, gridproof:story, watertruth:story, truthweaver:truth, jbh:beauty,
   bip, parent_bridge:bip, jbh_original:hold, jbh_possible_duplicate:hold,
 });
 
