@@ -614,7 +614,7 @@ export class JbhOrderBook{
       const response=await signedPrivateRequest(env,settings,'paid-receipt',pending.payload);
       if(!response.ok)return;
       if(!settings.live){
-        const ack=await response.json();
+        const ack=JSON.parse(await boundedText(response,2048));
         if(ack?.schema!=='jbh-private/jusspay-sandbox-receipt@v1'||ack.received!==true||ack.livemode!==false||
            ack.orderId!==orderId||ack.eventId!==pending.payload.eventId||
            ack.paymentIntentId!==pending.payload.paymentIntentId||typeof ack.duplicate!=='boolean'||
