@@ -84,3 +84,33 @@ checkout, webhook, independent release identity, and signed-in entitlement.
 
 - Preserve both parents: the account-offer review branch and the newer main Exact Match sandbox invoice guards. Exact Match stays test-key-only, independently mapped, and paused unless the sandbox checkout switch is enabled. The quote route must respect the same eligibility check. Preserve single-product coupons and atomic initial redemption receipts with paid-through evidence.
 - This is a source-only reconciliation for review; fresh exact-head hosted CI is required. Local repository execution was unavailable in this session. No provider credentials, payment switches, production deployment, or live payment changes are authorized.
+
+## 2026-12-11: protected anonymous staging workflow draft
+
+- Source baseline: `6bf7a9f1d1b1a23f82c621a9f2d7331dffb89752` (#81).
+  The exact-main staging asset bundle passed a credential-free Wrangler dry run.
+- The proposed workflow is manual, exact-main, and scoped to
+  `jusspay-public-qa`. The existing immutable public HTML comparison remains
+  unchanged. Authentication, payment, production routes, and production
+  credentials are excluded.
+- Before dispatch, land this workflow through review and verify the
+  `jusspay-staging` environment and its independent approval, staging-only
+  credential, account and expected Workers URL. Then verify the actual QA
+  deployment and anonymous visual/browser parity. This is not evidence of
+  authenticated staging or a production sign-in rollout.
+
+## 2026-12-12: public release witness review
+
+- PR #84, reviewed predecessor `1d1db88d46a07af6e044fa7d9a493f600148a508`: the read-only verifier now rejects overlapping Cloudflare routes outside the reviewed service for every probed path, while retaining unrelated checkout routes. Provider and session JSON reads have explicit byte limits and fail closed.
+- Evidence is limited to repository checks until fresh exact-head CI and independent review. This change does not deploy the public Worker, prove account sign-in or checkout, or authorize billing.
+- Provider readback confirmed the zone-wide alias exists. The exact-host witness now permits that lower-priority fallback when both routes use the same catch-all path; narrower alternate routes remain rejected. No Cloudflare routes were changed.
+
+
+## 2026-12-13: StoryEngine mapping-only catalog integration candidate
+
+- Source base: `fe86d75d7fbc08ef9790cfbe54c07d217bb033e4` (`jussray/JussPay/main`). Candidate: `feat/storyengine-mapped-only-catalog-20261213`, PR #89. All source changes are contained in the existing Worker catalog, its tests and README; no parallel billing authority or product identity store.
+- StoryEngine's Juss & Co merchant mapping remains `lane: mapping-only` and `activationAuthorized:false`. Only the public catalogue display name `storyengine: StoryEngine` was added to `PRODUCTS`; no `PRODUCT_IDS`, price, entitlement, approved plan, merchant switch or route was added. The existing `plans()` merchant-lane guard rejects even a forged approved StoryEngine plan. Legacy and v1 checkout remain default-off.
+- Tests authored for both catalogue versions, forged-plan refusal, disabled checkout and recognized-but-unpurchasable offers. Test-first source change followed by scoped implementation; hosted CI and independent review are **pending at checkpoint write**, not passed. Exact-head job status must be read back after any subsequent commit.
+- Read-only Cloudflare provider evidence: Worker `jusspay` release binding matches main `fe86d75d7fbc08ef9790cfbe54c07d217bb033e4` and `/v1/*` is routed there; `PAYMENTS_ENABLED=false`, `STRIPE_LIVE=false`, `APPROVED_PLANS={}`. This is deployment/configuration evidence, not a customer payment or successful webhook proof.
+- Juss & Co issue #124 has a sanitized cross-repository receipt. No email content, personally identifying customer information, credentials or private manuscript was copied into source.
+- Next gates: exact-head `npm run check && npm test` and security CI; independent review; separately authorized exact-base/head merge. Before paid StoryEngine benefits, prove shared global identity, creator tenant boundaries, approved offer/refund/terms, Stripe test-mode webhook and StoryEngine-side entitlement enforcement. No production payments, deployments, provider configuration or Juss & Co site source were modified in this candidate.

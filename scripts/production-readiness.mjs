@@ -53,6 +53,7 @@ export function auditJussPayProduction(input={}){
   const matches=(pattern,script)=>Array.isArray(routes)&&routes.filter(r=>r?.pattern===pattern).length===1&&routes.some(r=>r.pattern===pattern&&r.script===script);
   add('public_route_misconfigured',matches('jusspay.jussco.company/*','jusspay-public'));
   for(const path of REQUIRED_API_PATHS)add('api_route_'+path.replace(/[^a-z0-9]+/g,'_').replace(/_$/,'')+'_misconfigured',matches('jusspay.jussco.company/'+path,'jusspay'));
+  add('api_route_v1_misconfigured',matches('jusspay.jussco.company/v1/*','jusspay'));
   add('core_auth_service_missing',svc(core,'AUTH','jusspay-auth'));
   add('core_billing_store_missing',has(core,'BILLING','durable_object_namespace'));
   add('beauty_order_store_missing',has(core,'JBH_ORDERS','durable_object_namespace'));
@@ -119,7 +120,7 @@ export function auditJussPayProduction(input={}){
   const beautyConfigurationReady=!Object.entries(checks).some(([id,ok])=>!ok&&(/^(beauty_|private_receiver_|storefront_)/.test(id)));
   const fcrConfigurationReady=!Object.entries(checks).some(([id,ok])=>!ok&&
     (id.startsWith('fcr_entitlement_')||id.startsWith('subscription_')||subscriptionDependencies.has(id)));
-  return {schema:'jusspay/production-readiness@v1',readOnly:true,configurationReady:blockers.length===0,subscriptionConfigurationReady,beautyConfigurationReady,fcrConfigurationReady,checks,blockers,billingStatusVerified:false,providerVerified:false,customerCheckoutVerified:false,supplierHandoffVerified:false,effectiveAuthorityVerified:false,taxPolicyVerified:false,liveChargingVerified:false};
+  return {schema:'jusspay/production-readiness@v1',readOnly:true,configurationReady:blockers.length===0,restV1RouteConfigured:checks.api_route_v1_misconfigured,subscriptionConfigurationReady,beautyConfigurationReady,fcrConfigurationReady,checks,blockers,billingStatusVerified:false,providerVerified:false,customerCheckoutVerified:false,supplierHandoffVerified:false,effectiveAuthorityVerified:false,taxPolicyVerified:false,liveChargingVerified:false};
 }
 export async function fetchJussPayProduction({accountId,zoneId,token,fetchImpl=fetch}){
   if(!/^[a-f0-9]{32}$/i.test(accountId||'')||!/^[a-f0-9]{32}$/i.test(zoneId||'')||!token)throw Error('Missing read-only Cloudflare credentials and IDs');

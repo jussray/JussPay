@@ -62,15 +62,10 @@ JUSSPAY_PUBLIC_PREVIEW_URL=https://YOUR-STAGING-WORKER.workers.dev \
   node scripts/verify-public-http-parity.mjs
 ```
 
-For the full-scene fit candidate, the parity verifier permits **only one exact**
-`<style id="full-scene-viewport-fit">…</style>` injection containing the
-reviewed `FULL_SCENE_CSS` module. It strips exactly that byte-for-byte fragment
-from the staging response before comparing against the pinned production HTML
-digest. A missing, changed, duplicate, or additional HTML fragment still blocks
-release. This does not waive independent staging visual review or authentication
+For the responsive drift reconciliation candidate, the parity verifier pins the original asset HTML and the observed production HTTP response separately. The staging response must contain exactly one recovered responsive CSS suffix in the first primary style and exactly one reviewed `full-scene-viewport-fit` style. It removes only these exact byte-for-byte fragments before comparing against the original locked source. The production response is compared in full against its separate fingerprint; arbitrary provider markup is never normalized away. Missing, changed, duplicate, or additional content still blocks release. The new production-response lock requires independent review and provider-version readback before release. This does not waive independent staging visual review or authentication
 and payment boundaries.
 
-The script compares unauthenticated root HTML against the pinned live SHA-256,
+The script compares unauthenticated root HTML against the separate pinned source and production-response SHA-256 values,
 request status and headers, read-only account-session denial, HEAD requests and
 404 handling against production. It requires a valid, distinct HTTPS preview,
 fails closed on DNS errors or mismatches, and sends **no identity tokens or
@@ -78,3 +73,53 @@ payments**. The `npm run site:deploy:safe` command enforces both the HTML lock
 and this preview gate before attempting any production deployment. Passing
 HTTP parity is not a substitute for browser/visual QA and authorized release
 approval. Do not assume a staging preview exists until verified.
+
+
+### Anonymous staging target
+
+`site/wrangler.staging.jsonc` uses a separate `jusspay-public-qa` Worker and the same source entrypoint and asset directory. It has no production routes, AUTH or billing service bindings, or identity-provider configuration; all sign-in flags are off. It is intended only for anonymous baseline visual/HTTP parity and does not establish customer login, founder MFA, or checkout proof.
+
+After exact-head tests and authorized staging deployment, run `npx --no-install wrangler deploy --config site/wrangler.staging.jsonc` only for this isolated target and verify its actual HTTPS origin before running the existing parity script. Do not add production service bindings to this target. Authentication-enabled preview needs a separate synthetic identity environment and a reviewed exact HTML delta contract; the baseline parity checker intentionally rejects the sign-in link. No parity check is waived. No staging deployment or live proof is implied by this configuration.
+
+Proposed GitHub staging path: create and verify a protected
+`jusspay-staging` environment **before** dispatch (main-only, independent
+reviewers, prevent self-review). Keep the dedicated staging deployment
+credential at that environment only, not at repository or organization
+scope. Set the approved staging account ID and exact QA Workers URL as
+environment variables. The manual workflow tests and dry-runs first, then
+deploys only the anonymous QA target and checks public parity. A QA deploy
+receipt does not verify production or live sign-in. Do not set auth or
+payment bindings on this target.
+
+Immediately before deployment, the staging workflow checks the live main ref with the short-lived GitHub token in a separate read-only step; neither checkout nor the Cloudflare deployment step retains that token. An inaccessible or changed ref blocks deployment.
+
+## Additive public release witness (review-only)
+
+Repeated anonymous requests can return different edge-decorated HTML bytes for
+the same reviewed Worker version. The public Worker can supply the digest of its
+actual rendered root response **before** provider decoration, together with a
+build-stamped full commit via `PUBLIC_RELEASE_SHA`. The witness is absent
+unless that stamp is present, and is not authorization, a payment status, or a
+replacement for the existing raw parity gate. This change does not configure
+that stamp on any Worker or enable authentication or billing.
+
+An approved release reviewer can run the separate read-only witness check with
+`CF_ACCOUNT_ID`, `CF_ZONE_ID`, and `CF_READ_TOKEN` supplied by the existing
+protected review environment (use scoped Zone/Worker read access only):
+
+```sh
+node scripts/verify-public-release-witness.mjs /path/to/reviewed-witness.json
+```
+
+The reviewed receipt must have schema `jusspay/public-worker-witness@v1`,
+hostname field `host`, public Worker field `service`, provider `versionId`,
+full Git `commit`, and `bodySha256` for the reviewed pre-edge rendered body.
+Derive that digest from the independently reviewed, exact-release candidate,
+not from an arbitrary production response or an edge annotation. Before and
+after anonymous GET/HEAD/session/404 checks, the verifier requires the
+production wildcard route and one matching stamped version at 100% traffic.
+An older Worker without the stamp, a moved version, production auth behavior
+drift, or unreadable provider evidence fails closed. Keep staging body parity,
+visual QA, source lock, and existing raw HTTP parity separately enforced until a
+subsequent explicitly reviewed release-lane change. Do not commit credentials or
+instruct anyone to paste them into a PR.

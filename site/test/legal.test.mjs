@@ -26,7 +26,7 @@ for(const [name,heading] of [['terms','Terms and Conditions'],['privacy','Privac
 }
 test('unknown public routes remain closed',async()=>assert.equal((await worker.fetch(new Request(origin+'/legal-unknown'),env)).status,404));
 
-test('public homepage exposes review-draft legal navigation without enabling billing',async()=>{
+for(const enabled of [false,true]) test('public homepage legal review navigation is '+(enabled?'explicitly enabled':'disabled by default'),async()=>{
  const original=globalThis.HTMLRewriter;
  const appended=[];
  globalThis.HTMLRewriter=class{
@@ -34,15 +34,14 @@ test('public homepage exposes review-draft legal navigation without enabling bil
   transform(response){return response;}
  };
  try{
-  const response=await worker.fetch(new Request(origin+'/'),{ASSETS:{fetch:async request=>{
+  const response=await worker.fetch(new Request(origin+'/'),{LEGAL_DRAFT_NAV_ENABLED:String(enabled),ASSETS:{fetch:async request=>{
    assert.equal(new URL(request.url).pathname,'/index.html');
    return new Response('<!doctype html><html><head></head><body></body></html>');
   }}});
   assert.equal(response.status,200);
   const body=appended.filter(x=>x.selector==='body').map(x=>x.html).join('');
-  assert.match(body,/href="\/terms"/);
-  assert.match(body,/href="\/privacy"/);
-  assert.match(body,/review draft/i);
+  if(enabled){assert.match(body,/href="\/terms"/);assert.match(body,/href="\/privacy"/);assert.match(body,/review draft/i);}
+  else{assert.doesNotMatch(body,/href="\/(terms|privacy)"/);assert.doesNotMatch(body,/Legal information/);}
   assert.doesNotMatch(body,/href="\/account"/);
  }finally{if(original===undefined)delete globalThis.HTMLRewriter;else globalThis.HTMLRewriter=original;}
 });

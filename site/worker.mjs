@@ -1,5 +1,9 @@
 import {handleBilling,publicAuthConfig,accessMode,accessAuthorization} from './billing.mjs';
 import {FULL_SCENE_CSS} from './scenery-fit.mjs';
+import {PRODUCTION_RESPONSIVE_CSS} from './responsive-polish.mjs';
+import {attachPublicReleaseWitness, BODY_HEADER, COMMIT_HEADER} from './public-release-witness.mjs';
+import {accountSigninConfig,serveAccountSignin} from './account-signin.mjs';
+import {serveAccountReset} from './account-reset.mjs';
 // JussPay public presentation only. Never proxy checkout or private APIs.
 const HEADERS = Object.freeze({
   'x-content-type-options': 'nosniff',
@@ -40,6 +44,9 @@ export default {
     if(path==='/account/session')return accountSession(request,env);
     const enabled=env.SITE_BILLING_MODE==='sandbox'&&Boolean(env.BILLING_API)&&[undefined,'supabase','cloudflare-access'].includes(env.SITE_AUTH_MODE);
     if(path.startsWith('/api/account/'))return handleBilling(request,env);
+    const signinEnabled=env.SITE_ACCOUNT_SIGNIN_ENABLED==='true';
+    if(signinEnabled&&['/account','/account.js','/account/config'].includes(path))return serveAccountSignin(request,env,HEADERS);
+    if(signinEnabled&&['/account/reset','/account/reset.js'].includes(path))return serveAccountReset(request,env,HEADERS);
     if(enabled&&['/account','/account.js'].includes(path)){
       if(!['GET','HEAD'].includes(request.method))return new Response(null,{status:405,headers:{allow:'GET, HEAD'}});
       const access=accessMode(env), config=publicAuthConfig(env);
@@ -65,7 +72,7 @@ export default {
       return new Response(request.method==='HEAD'?null:asset.body,{status:asset.status,headers});
     }
     if (path !== '/' && path !== '/index.html')
-      return new Response('Not Found', { status: 404, headers: { 'cache-control': 'no-store' } });
+      return new Response('Not Found', { status: 404, headers: HEADERS });
     if (request.method !== 'GET' && request.method !== 'HEAD')
       return new Response(null, { status: 405, headers: { allow: 'GET, HEAD' } });
     const indexUrl = new URL('/index.html', request.url);
@@ -73,21 +80,31 @@ export default {
     const headers = new Headers(asset.headers);
     for (const [key, value] of Object.entries(HEADERS)) headers.set(key, value);
     headers.set('content-type', 'text/html; charset=utf-8');
+    headers.delete(COMMIT_HEADER);
+    headers.delete(BODY_HEADER);
     const response = new Response(request.method === 'HEAD' ? null : asset.body, {
       status: asset.status,
       headers
     });
     if(request.method==='GET'&&response.ok&&typeof HTMLRewriter!=='undefined'){
-      const writer=new HTMLRewriter().on('head',{element(el){
+      // Preserve the live primary-style suffix before applying the separately reviewed fit.
+      let primaryStyleSeen=false;
+      const writer=new HTMLRewriter().on('head > style',{element(el){
+        if(!primaryStyleSeen){primaryStyleSeen=true;el.append(PRODUCTION_RESPONSIVE_CSS,{html:true});}
+      }}).on('head',{element(el){
         el.append('<style id="full-scene-viewport-fit">'+FULL_SCENE_CSS+'</style>',{html:true});
       }});
-      writer.on('body',{element(el){
+      if(env.LEGAL_DRAFT_NAV_ENABLED==='true')writer.on('body',{element(el){
         el.append('<footer aria-label="Legal information" style="position:relative;z-index:3;display:flex;flex-wrap:wrap;justify-content:center;gap:1rem;padding:1rem 1rem 4rem;background:#030e0c;color:#f4f2e9;font:14px system-ui"><span>Legal review drafts</span><a href="/terms" style="color:#e9c477;text-decoration:underline">Terms and conditions</a><a href="/privacy" style="color:#e9c477;text-decoration:underline">Privacy notice</a></footer>',{html:true});
       }});
-      if(enabled)writer.on('body',{element(el){
+      if(accountSigninConfig(env))writer.on('body',{element(el){
+        el.append('<a href="/account" style="position:fixed;z-index:9999;bottom:16px;right:16px;padding:12px 18px;background:#102b26;color:#ffe5a2;border:1px solid #c6a15b;border-radius:24px;font:600 14px system-ui;text-decoration:none">Sign in</a>',{html:true});
+      }});
+      else if(enabled&&!signinEnabled)writer.on('body',{element(el){
         el.append('<a href="/account" style="position:fixed;z-index:9999;bottom:16px;right:16px;padding:12px 18px;background:#102b26;color:#ffe5a2;border:1px solid #c6a15b;border-radius:24px;font:600 14px system-ui;text-decoration:none">Account &amp; billing (sandbox)</a>',{html:true});
       }});
-      return writer.transform(response);
+      const rendered = writer.transform(response);
+      return path === '/' ? attachPublicReleaseWitness(rendered, env.PUBLIC_RELEASE_SHA) : rendered;
     }
     return response;
   }

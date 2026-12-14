@@ -6,7 +6,7 @@ const text=(name,value='true')=>({name,type:'plain_text',text:value});
 const secret=name=>({name,type:'secret_text'});
 const svc=(name,service)=>({name,type:'service',service});
 const durable=name=>({name,type:'durable_object_namespace'});
-const routes=['/health*','/webhook*','/portal*','/entitlements*','/jbh/*','/subscriptions/*','/truthweaver/*','/orders/*','/version*','/catalog*','/checkout*','/offer*'];
+const routes=['/health*','/webhook*','/portal*','/entitlements*','/jbh/*','/subscriptions/*','/truthweaver/*','/orders/*','/version*','/catalog*','/checkout*','/offer*','/v1/*'];
 function complete(){return {
   core:[text('RELEASE_SHA','a'.repeat(40)),text('STRIPE_LIVE'),text('PAYMENTS_ENABLED'),text('LIVE_INTRODUCTORY_OFFERS_ENABLED'),text('APPROVED_REFUND_POLICY','account_hold'),text('APP_ORIGIN','https://jusspay.jussco.company'),text('APPROVED_PLANS',JSON.stringify({chief:{approved:true,priceId:'price_fixture',unitAmount:1000,currency:'usd',interval:'month',termsUrl:'https://merchant.example/terms',entitlements:['chief'],intro:sandboxIntro},fcr:{approved:true,priceId:'price_fcrfixture',unitAmount:1900,currency:'usd',interval:'month',termsUrl:'https://merchant.example/terms',entitlements:['fcr.member'],intro:sandboxIntro}})),text('FCR_ENTITLEMENT_BRIDGE_ENABLED'),secret('FCR_ENTITLEMENT_BRIDGE_KEY'),text('FCR_ENTITLEMENT_ISSUER','https://fcr-project.supabase.co/auth/v1'),text('FCR_ENTITLEMENT_CODE','fcr.member'),secret('STRIPE_SECRET_KEY'),secret('STRIPE_WEBHOOK_SECRET'),secret('STRIPE_API_VERSION'),svc('AUTH','jusspay-auth'),durable('BILLING'),durable('JBH_ORDERS'),svc('JBH_PRIVATE_WORKER','jbh-private-payment-control'),text('JBH_STRIPE_LIVE'),text('JBH_ORDERS_ENABLED'),text('JBH_LIVE_CHARGES_APPROVED','false'),secret('JBH_FOUNDER_LIVE_APPROVAL'),secret('JBH_LIVE_EMERGENCY_STATE'),text('JBH_PERSISTENT_PRICES_ENABLED'),text('JBH_AUTOMATIC_TAX_ENABLED'),secret('JBH_CATALOG'),secret('JBH_STRIPE_PRICE_MAP'),secret('JBH_SHIPPING'),secret('JBH_VENDOR_SALES_AUTHORITY'),secret('JBH_STOREFRONT_KEY'),secret('JBH_OWNER_KEY'),secret('JBH_STRIPE_SECRET_KEY'),secret('JBH_STRIPE_WEBHOOK_SECRET'),secret('JBH_STRIPE_API_VERSION'),text('JBH_PRIVATE_LIVE_RECEIPTS_ENABLED'),secret('JBH_PRIVATE_LIVE_RECEIPT_SECRET')],
   site:[svc('AUTH','jusspay-auth')],auth:[text('PROMPTOS_GOOGLE_CLIENT_ID','google-client-id')],
@@ -154,6 +154,22 @@ test('FCR paid-access readiness requires its exact live offer and dedicated brid
     mutate(v);
     const report=auditJussPayProduction(v);
     assert.equal(report.fcrConfigurationReady,false);
+    assert.equal(report.liveChargingVerified,false);
+  }
+});
+
+
+test('REST v1 requires an unambiguous route to the billing Worker, not the site or sandbox',()=>{
+  const route='jusspay.jussco.company/v1/*';
+  assert.equal(auditJussPayProduction(complete()).restV1RouteConfigured,true);
+  for(const scripts of [[],['jusspay-public'],['jusspay-jbh-sandbox'],['jusspay','jusspay-public']]){
+    const input=complete();
+    input.routes=input.routes.filter(r=>r.pattern!==route);
+    input.routes.push(...scripts.map(script=>({pattern:route,script})));
+    const report=auditJussPayProduction(input);
+    assert.equal(report.restV1RouteConfigured,false);
+    assert.ok(report.blockers.includes('api_route_v1_misconfigured'));
+    assert.equal(report.subscriptionConfigurationReady,true);
     assert.equal(report.liveChargingVerified,false);
   }
 });
