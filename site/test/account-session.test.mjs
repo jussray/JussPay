@@ -59,3 +59,22 @@ test('sandbox billing bridge remains isolated from the read-only founder session
  const forbidden=await worker.fetch(new Request('https://jusspay.jussco.company/account/session',{method:'POST',headers:{authorization:'Bearer customer'}}),env);
  assert.equal(forbidden.status,405);
 });
+
+test('production Cloudflare account mode verifies the Access assertion, not a caller-selected bearer identity',async()=>{
+ const assertion='header.payload.signature';
+ let calls=0;
+ const env={SITE_ACCOUNT_ACCESS_ENABLED:'true',AUTH:{fetch:async req=>{
+  calls++;assert.equal(req.headers.get('authorization'),'Bearer '+assertion);
+  return Response.json({subject:'https://fixture.cloudflareaccess.com#customer-one',audience:'jusspay',expiresAt:expiry()});
+ }}};
+ assert.equal((await worker.fetch(request({authorization:'Bearer forged'}),env)).status,401);
+ assert.equal(calls,0);
+ const verified=await worker.fetch(request({'cf-access-jwt-assertion':assertion,authorization:'Bearer forged'}),env);
+ assert.equal(verified.status,200);
+ assert.deepEqual(await verified.json(),{authenticated:true,role:'customer'});
+ const account=await worker.fetch(new Request('https://jusspay.jussco.company/account',{headers:{'cf-access-jwt-assertion':assertion}}),env);
+ assert.equal(account.status,200);
+ assert.match(await account.text(),/Verified account/);
+ assert.equal((await worker.fetch(new Request('https://jusspay.jussco.company/account'),env)).status,401);
+ assert.equal((await worker.fetch(new Request('https://jusspay.jussco.company/api/account/checkout',{method:'POST'}),env)).status,404);
+});
