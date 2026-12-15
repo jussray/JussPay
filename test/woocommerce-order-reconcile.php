@@ -13,6 +13,7 @@ function wc_get_order($id) { return $GLOBALS['fixture_order']; }
 function sanitize_key($value) { return preg_replace('/[^a-z0-9_-]/', '', strtolower($value)); }
 function untrailingslashit($value) { return rtrim($value, '/'); }
 function wp_parse_url($value) { return parse_url($value); }
+function esc_url_raw($value) { return filter_var($value, FILTER_VALIDATE_URL) ?: ''; }
 function wp_json_encode($value) { return json_encode($value); }
 function is_wp_error($response) { return false; }
 function wp_safe_remote_post($url, $args) {
@@ -22,7 +23,7 @@ function wp_safe_remote_post($url, $args) {
 function wp_remote_retrieve_response_code($response) { return 200; }
 function wp_remote_retrieve_body($response) { return json_encode($response); }
 function wp_next_scheduled($hook, $args) { return false; }
-function wp_schedule_single_event($at, $hook, $args) { ++$GLOBALS['retries']; }
+function wp_schedule_single_event($at, $hook, $args) { ++$GLOBALS['retries']; $GLOBALS['scheduled_at'] = $at; }
 function __($text, $domain) { return $text; }
 
 final class FixtureOrder {
@@ -74,6 +75,33 @@ foreach (array(
         echo "$label: expected " . json_encode($expected) . '; observed ' . json_encode($actual) . PHP_EOL;
     } else {
         echo "PASS $label" . PHP_EOL;
+    }
+}
+$quote = new ReflectionMethod(WC_Gateway_JussPay::class, 'normalized_quote');
+$offer = json_decode(file_get_contents(__DIR__ . '/fixtures/woocommerce-offer.json'), true, 512, JSON_THROW_ON_ERROR);
+$expected_quote = array_intersect_key($offer, array_flip(array(
+    'firstInvoiceAmountMinor', 'renewalAmountMinor', 'currency', 'interval', 'termsUrl',
+)));
+$actual_quote = $quote->invoke($gateway, $offer, 'chief');
+if ($actual_quote !== $expected_quote || $quote->invoke($gateway, $offer, 'other') !== null) {
+    ++$failures;
+    echo 'FAIL bridge response quote contract' . PHP_EOL;
+} else {
+    echo 'PASS bridge response quote contract' . PHP_EOL;
+}
+foreach (array(5 => true, 30 => true, 31 => false) as $prior_attempts => $should_retry) {
+    $lookups = $retries = $scheduled_at = 0;
+    $membership = 'processing';
+    $fixture_order = new FixtureOrder('on-hold', 'jusspay', true);
+    $fixture_order->attempts = $prior_attempts;
+    $before = time();
+    $gateway->reconcile_order(12);
+    if ($retries !== (int) $should_retry || $fixture_order->completions !== 0 ||
+        ($should_retry && ($scheduled_at < $before + 3599 || $scheduled_at > time() + 3600))) {
+        ++$failures;
+        echo "FAIL bounded delayed recovery at attempt $prior_attempts" . PHP_EOL;
+    } else {
+        echo "PASS bounded delayed recovery at attempt $prior_attempts" . PHP_EOL;
     }
 }
 exit($failures ? 1 : 0);

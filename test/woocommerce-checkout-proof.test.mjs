@@ -152,3 +152,14 @@ test('malformed catalog price ID fails closed before any provider call',async()=
   assert.deepEqual(f.calls,[]);
   assert.equal(await f.storage.get(`subscription:${subscriptionId}`),undefined);
 });
+
+test('suspended billing accounts cannot request Woo checkout proof',async()=>{
+  const f=fixture();
+  await f.seed();
+  await f.storage.put('suspended',{reason:'charge.refunded',event:'evt_test_hold'});
+  const response=await f.prove();
+  assert.equal(response.status,409);
+  assert.equal((await response.json()).error,'billing_account_suspended');
+  assert.deepEqual(f.calls,[]);
+  assert.equal(await f.storage.get(`subscription:${subscriptionId}`),undefined);
+});
