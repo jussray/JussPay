@@ -21,7 +21,7 @@ export async function verifyAppleIdentity(token,expectedNonce,env={}){
  try{
   const p=token.split('.');if(p.length!==3)return deny();
   const h=parse(p[0]),c=parse(p[1]),now=Math.floor(Date.now()/1000);
-  if(h.alg!=='RS256'||typeof h.kid!=='string'||! /^[A-Za-z0-9_-]{1,128}$/.test(h.kid)||
+  if(h.alg!=='RS256'||h.crit!==undefined||h.b64!==undefined||typeof h.kid!=='string'||! /^[A-Za-z0-9_-]{1,128}$/.test(h.kid)||
      c.iss!==ISSUER||c.aud!==audience||c.nonce!==expectedNonce||
      typeof c.sub!=='string'||! /^[A-Za-z0-9._-]{1,128}$/.test(c.sub)||
      !Number.isSafeInteger(c.iat)||c.iat>now+60||c.iat<now-600||
@@ -34,6 +34,7 @@ export async function verifyAppleIdentity(token,expectedNonce,env={}){
   const keys=data.keys.filter(k=>k&&k.kid===h.kid&&k.kty==='RSA'&&(!k.alg||k.alg==='RS256')&&(!k.use||k.use==='sig'));
   if(keys.length!==1)return deny();
   const key=await crypto.subtle.importKey('jwk',keys[0],{name:'RSASSA-PKCS1-v1_5',hash:'SHA-256'},false,['verify']);
+  if(!Number.isSafeInteger(key.algorithm.modulusLength)||key.algorithm.modulusLength<2048)return deny();
   const valid=await crypto.subtle.verify('RSASSA-PKCS1-v1_5',key,decode(p[2]),new TextEncoder().encode(p[0]+'.'+p[1]));
   if(!valid||c.exp<=Date.now()/1000)return deny();
   return {ok:true,subject:ISSUER+'#'+c.sub,expiresAt:c.exp};
