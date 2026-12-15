@@ -1,0 +1,9 @@
+{
+  "product": "chief",
+  "billingMode": "test",
+  "firstInvoiceAmountMinor": 100,
+  "renewalAmountMinor": 2900,
+  "currency": "usd",
+  "interval": "month",
+  "termsUrl": "https://merchant.example/terms"
+}
