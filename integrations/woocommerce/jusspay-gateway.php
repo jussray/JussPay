@@ -20,6 +20,8 @@ add_action('plugins_loaded', function () {
         const PRODUCT_META = '_jusspay_product';
         const CUSTOMER_META = '_jusspay_customer_ref';
         const RECONCILE_META = '_jusspay_reconcile_attempts';
+        // Cover the hosted checkout window with bounded, increasingly sparse retries.
+        const RECONCILE_MAX_ATTEMPTS = 32;
         const CHECKOUT_RECEIPT_META = '_jusspay_checkout_receipt';
         const CHECKOUT_SESSION_META = '_jusspay_checkout_session';
         const QUOTE_RECEIPT_TTL = 900;
@@ -176,8 +178,8 @@ add_action('plugins_loaded', function () {
         }
 
         private function normalized_quote($offer, $product) {
-            $first = $offer['introOffer']['firstInvoiceAmountMinor'] ?? null;
-            $renewal = $offer['unitAmount'] ?? null;
+            $first = $offer['firstInvoiceAmountMinor'] ?? null;
+            $renewal = $offer['renewalAmountMinor'] ?? null;
             $currency = is_string($offer['currency'] ?? null) ? strtolower($offer['currency']) : '';
             $interval = $offer['interval'] ?? null;
             $terms = $offer['termsUrl'] ?? null;
@@ -401,11 +403,11 @@ add_action('plugins_loaded', function () {
                 $order->add_order_note(__('JussPay entitlement verified.', 'jusspay'));
                 return;
             }
-            $attempts = min(5, (int) $order->get_meta(self::RECONCILE_META, true) + 1);
+            $attempts = min(self::RECONCILE_MAX_ATTEMPTS, max(0, (int) $order->get_meta(self::RECONCILE_META, true)) + 1);
             $order->update_meta_data(self::RECONCILE_META, $attempts);
             $order->save();
-            if ($attempts < 5 && !wp_next_scheduled('jusspay_reconcile_order', array($order->get_id()))) {
-                wp_schedule_single_event(time() + (60 * $attempts), 'jusspay_reconcile_order', array($order->get_id()));
+            if ($attempts < self::RECONCILE_MAX_ATTEMPTS && !wp_next_scheduled('jusspay_reconcile_order', array($order->get_id()))) {
+                wp_schedule_single_event(time() + min(3600, 60 * (2 ** min(6, $attempts))), 'jusspay_reconcile_order', array($order->get_id()));
             }
         }
     }

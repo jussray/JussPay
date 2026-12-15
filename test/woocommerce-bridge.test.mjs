@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
+import {readFileSync} from 'node:fs';
+import {introOffer} from '../src/worker.mjs';
 import {createWooCommerceBridge} from '../src/woocommerce-bridge.mjs';
 
 const KEY='w'.repeat(48);
@@ -33,18 +35,6 @@ const json=(value,status=200)=>new Response(JSON.stringify(value),{status,header
 const fail=(status,code)=>{throw Object.assign(new Error(code),{status});};
 const digest=async value=>createHash('sha256').update(String(value)).digest('hex');
 const boundedText=async request=>request.text();
-const introOffer=p=>({
-  introOffer:{
-    firstInvoiceAmountMinor:100,
-    renewalAmountMinor:p.unitAmount,
-    renewalInterval:p.interval,
-    approved:p.intro.approved
-  },
-  unitAmount:p.unitAmount,
-  currency:p.currency,
-  interval:p.interval,
-  termsUrl:p.termsUrl
-});
 function environment(overrides={}){
   return {
     WOOCOMMERCE_BRIDGE_ENABLED:'true',
@@ -105,11 +95,8 @@ test('offer uses only the server-approved product plan and rejects caller price 
   const h=fixture();
   const ok=await h.handle(request('offer',{product:'chief',customerRef:CUSTOMER}),environment(),'offer');
   assert.equal(ok.status,200);
-  assert.deepEqual(await ok.json(),{
-    product:'chief',
-    introOffer:{firstInvoiceAmountMinor:100,renewalAmountMinor:2900,renewalInterval:'month',approved:true},
-    unitAmount:2900,currency:'usd',interval:'month',termsUrl:plan.termsUrl
-  });
+  const expected=JSON.parse(readFileSync(new URL('./fixtures/woocommerce-offer.json',import.meta.url),'utf8'));
+  assert.deepEqual(await ok.json(),expected);
   const injected=await h.handle(request('offer',{product:'chief',customerRef:CUSTOMER,unitAmount:1}),environment(),'offer');
   assert.equal(injected.status,400);
   assert.equal((await injected.json()).error,'invalid_request');

@@ -106,7 +106,7 @@ function introEnabled(env){
 function requiresIntro(env){
   return env.STRIPE_LIVE==='true'||env.INTRODUCTORY_OFFERS_ENABLED==='true';
 }
-function introOffer(plan,env){
+export function introOffer(plan,env){
   return {billingMode:env.STRIPE_LIVE==='true'?'live':'test',firstInvoiceAmountMinor:100,renewalAmountMinor:plan.unitAmount,currency:'usd',interval:'month',termsUrl:plan.termsUrl};
 }
 function validIntroCheckout(session,env){
@@ -407,7 +407,7 @@ export class BillingAccount {
     if(path==='/checkout'&&!selectedPlan)fail(409,'product_not_available');
     if(path==='/checkout'&&input.product===EXACT_MATCH&&this.env.EXACT_MATCH_SANDBOX_CHECKOUT_ENABLED!=='true')fail(503,'exact_match_sandbox_checkout_paused');
     if(path==='/checkout'&&this.env.APPROVED_REFUND_POLICY!=='account_hold')fail(503,'refund_policy_not_approved');
-    if(path==='/checkout'&&await this.state.storage.get('suspended'))fail(409,'billing_account_suspended');
+    if(path==='/checkout'&&await this.isSuspended())fail(409,'billing_account_suspended');
     // A promised $1 first month must never silently turn into regular-price checkout.
     if(path==='/checkout'&&!selectedPlan.intro&&(input.introConsent!==undefined||requiresIntro(this.env)))fail(503,'introductory_offer_required');
     if(path==='/checkout'&&selectedPlan.intro){
@@ -514,11 +514,13 @@ export class BillingAccount {
     }else await this.state.storage.put(`checkout:${input.product}`,{...attempt,id:s.id});
     return json({url:s.url,checkoutSessionId:s.id,...(p.intro?introOffer(p,this.env):{})});
   }catch(e){return json({error:e.status?e.message:'internal_error'},e.status||500);}}
+  async isSuspended(){return Boolean(await this.state.storage.get('suspended'));}
   async checkoutProof(input){
     const product=typeof input?.product==='string'?input.product:'';
     const sessionId=typeof input?.checkoutSessionId==='string'?input.checkoutSessionId:'';
     if(!/^[a-z0-9_]{1,80}$/.test(product)||!/^cs_(?:test|live)_[A-Za-z0-9_]+$/.test(sessionId))
       fail(400,'invalid_checkout_proof');
+    if(await this.isSuspended())fail(409,'billing_account_suspended');
     const catalog=plans(this.env);
     const plan=Object.hasOwn(catalog,product)?catalog[product]:null;
     if(!plan?.intro?.tax)fail(404,'product_not_available');
@@ -544,7 +546,7 @@ export class BillingAccount {
       entitlements:row.active?row.entitlements:[],until:row.active?row.until:0});
   }
   async readEntitlements(){
-    if(await this.state.storage.get('suspended'))return [];
+    if(await this.isSuspended())return [];
     const rows=await this.state.storage.list({prefix:'subscription:'});const now=Date.now()/1000;const catalog=plans(this.env);
     const result=[];const customer=await this.state.storage.get('customer');
     for(const [key,row] of rows){
