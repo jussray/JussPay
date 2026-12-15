@@ -17,3 +17,18 @@ test('tampered payload rejected',async()=>{const t=jwt().split('.');t[1]=b64({..
 test('unsigned algorithm rejected',async()=>assert.equal((await verify(jwt(base,{alg:'none',kid:jwk.kid}))).status,401));
 test('missing configuration fails closed',async()=>assert.equal((await verify(jwt(),{})).status,503));
 test('key endpoint failure fails closed',async()=>assert.equal((await verify(jwt(),{...env,ACCESS_FETCH:async()=>new Response('',{status:503})})).status,503));
+
+test('production billing verifier accepts explicitly enabled Access identity without Supabase and isolates users',async()=>{
+ const production=(await import('../src/auth-supabase.mjs')).default;
+ const verifyProduction=(token,settings)=>production.fetch(new Request('https://auth.internal/verify',{method:'POST',headers:{authorization:'Bearer '+token,'content-type':'application/json'},body:'{"audience":"jusspay"}'}),settings);
+ const settings={...env,CLOUDFLARE_ACCESS_AUTH_ENABLED:'true'};
+ for(const sub of ['customer-one','customer-two']){
+  const r=await verifyProduction(jwt({...base,sub}),settings);
+  assert.equal(r.status,200);
+  assert.deepEqual(await r.json(),{subject:issuer+'#'+sub,audience:'jusspay',expiresAt:base.exp});
+ }
+ assert.equal((await verifyProduction(jwt({...base,aud:['wrong']}),settings)).status,401);
+ assert.equal((await verifyProduction(jwt(),env)).status,503);
+ const unavailable=await verifyProduction(jwt(),{...settings,ACCESS_FETCH:async()=>new Response('',{status:503})});
+ assert.equal(unavailable.status,503);
+});
