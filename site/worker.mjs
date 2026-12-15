@@ -15,12 +15,12 @@ const HEADERS = Object.freeze({
 
 // A session probe returns only a role, never account, billing or merchant data.
 const sessionJson=(body,status=200,extra={})=>Response.json(body,{status,headers:{
-  'cache-control':'private, no-store','vary':'Authorization',
+  'cache-control':'private, no-store','vary':'Authorization, Cf-Access-Jwt-Assertion',
   'x-content-type-options':'nosniff',...extra
 }});
 async function accountSession(request,env){
   if(request.method!=='GET')return sessionJson({error:'method_not_allowed'},405,{allow:'GET'});
-  const authorization=accessMode(env)?accessAuthorization(request):request.headers.get('authorization');
+  const authorization=(accessMode(env)||env.SITE_ACCOUNT_ACCESS_ENABLED==='true')?accessAuthorization(request):request.headers.get('authorization');
   if(!authorization?.startsWith('Bearer ')||authorization.length>8192||!authorization.slice(7).trim())return sessionJson({error:'authentication_required'},401);
   if(!env.AUTH)return sessionJson({error:'authentication_unavailable'},503);
   try{
@@ -38,10 +38,24 @@ async function accountSession(request,env){
   }catch{return sessionJson({error:'authentication_unavailable'},503);}
 }
 
+async function accessAccount(request,env){
+  if(!['GET','HEAD'].includes(request.method))return new Response(null,{status:405,headers:{allow:'GET, HEAD'}});
+  const verified=await accountSession(new Request(request.url,{method:'GET',headers:request.headers}),env);
+  if(!verified.ok)return new Response(request.method==='HEAD'?null:'Verified Cloudflare account required.',{status:verified.status,headers:{...HEADERS,'x-robots-tag':'noindex'}});
+  const identity=await verified.json();
+  const role=identity.role==='founder'?'Founder':'Customer';
+  const html='<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>JussPay | Verified account</title><style>body{background:#071c18;color:#f5f2e8;font:16px/1.6 system-ui;margin:auto;max-width:42rem;padding:clamp(24px,6vw,64px)}section{background:#12332c;border:1px solid #c6a15b;border-radius:24px;padding:24px}a{color:#ffe5a2}</style></head><body><header><a href="/">JussPay</a></header><h1>Verified account</h1><section><p>Role: '+role+'</p><p>Billing activation is not available through this account page yet.</p><a href="/cdn-cgi/access/logout">Sign out</a></section></body></html>';
+  return new Response(request.method==='HEAD'?null:html,{headers:{...HEADERS,'content-type':'text/html; charset=utf-8','x-robots-tag':'noindex','content-security-policy':"default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'"}});
+}
+
 export default {
   async fetch(request, env) {
     const path = new URL(request.url).pathname;
     if(path==='/account/session')return accountSession(request,env);
+    if(env.SITE_ACCOUNT_ACCESS_ENABLED==='true'){
+      if(path==='/account')return accessAccount(request,env);
+      if(path.startsWith('/api/account/'))return new Response('Not Found',{status:404,headers:HEADERS});
+    }
     const enabled=env.SITE_BILLING_MODE==='sandbox'&&Boolean(env.BILLING_API)&&[undefined,'supabase','cloudflare-access'].includes(env.SITE_AUTH_MODE);
     if(path.startsWith('/api/account/'))return handleBilling(request,env);
     const signinEnabled=env.SITE_ACCOUNT_SIGNIN_ENABLED==='true';
@@ -82,7 +96,7 @@ export default {
       }}).on('head',{element(el){
         el.append('<style id="full-scene-viewport-fit">'+FULL_SCENE_CSS+'</style>',{html:true});
       }});
-      if(accountSigninConfig(env))writer.on('body',{element(el){
+      if(env.SITE_ACCOUNT_ACCESS_ENABLED==='true'||accountSigninConfig(env))writer.on('body',{element(el){
         el.append('<a href="/account" style="position:fixed;z-index:9999;bottom:16px;right:16px;padding:12px 18px;background:#102b26;color:#ffe5a2;border:1px solid #c6a15b;border-radius:24px;font:600 14px system-ui;text-decoration:none">Sign in</a>',{html:true});
       }});
       else if(enabled&&!signinEnabled)writer.on('body',{element(el){
