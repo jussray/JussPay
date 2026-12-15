@@ -1,3 +1,4 @@
+import cloudflareAccess from './auth-cloudflare-access.mjs';
 import {isGoogleIssuer,verifyPromptosGoogle} from './auth-google.mjs';
 const json=(value,status=200)=>Response.json(value,{status,headers:{'cache-control':'no-store','x-content-type-options':'nosniff'}});
 // Only deployment-owned, explicitly enabled issuer slots may receive visitor
@@ -38,6 +39,15 @@ export default {async fetch(request,env){
     // Dispatch on the *untrusted* issuer only to select an independent verifier.
     // Neither route ever grants access from parsed claims without signature or provider proof.
     if(isGoogleIssuer(claims.iss))return verifyPromptosGoogle(token,env);
+    // Cloudflare identities use their own issuer-qualified namespace. The
+    // dedicated verifier checks the application audience and signature.
+    // Do not link old billing subjects by email or bypass founder MFA.
+    if(env.CLOUDFLARE_ACCESS_AUTH_ENABLED==='true' &&
+       typeof env.ACCESS_ISSUER==='string' && claims.iss===env.ACCESS_ISSUER){
+      return cloudflareAccess.fetch(new Request(request.url,{
+        method:'POST',headers:request.headers,body
+      }),env);
+    }
     let registry;
     try{registry=configuredIssuers(env);}catch{return json({error:'auth_not_configured'},503);}
     const provider=registry.get(claims.iss);
