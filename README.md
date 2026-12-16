@@ -119,3 +119,17 @@ provisioning to wake its alarm. Sandbox remains isolated. Keep live charges
 disabled until both releases, the private database migration, the shared
 live HMAC secret, the complete approved catalog, vendor handoff and actual
 end-to-end fulfillment have been independently verified.
+
+
+## Founder Control Room commerce receipts
+
+JussPay can deliver privacy-minimized, live-mode commerce observations to the founder-only FCR ledger. The receiver is the existing `POST https://api.foundercontrolroom.org/ingest/jusspay-receipts` endpoint; no browser request or payment redirect is involved.
+
+- Configure the same server-held random secret as `FCR_RECEIPT_INGEST_KEY` on the JussPay Worker and `JUSSPAY_RECEIPT_INGEST_KEY` on the FCR Worker. Never commit or expose the value.
+- The sender is disabled unless a live Stripe lane, exact `RELEASE_SHA`, and the receipt key are all present. Sandbox events never enter the production FCR ledger.
+- Subscription observations are emitted only from a verified paid invoice or a refund/dispute tied back to its subscription. JBH observations are emitted only from reconciled paid/refund/dispute transitions and the owner-confirmed dispatch transition.
+- The durable outbox stores only the FCR receipt contract: deterministic receipt hash, hashed order reference, product, event, amount when paid, currency, provider event time, and JussPay release SHA. It never sends customer name, email, shipping address, Stripe customer ID, checkout URL, or raw provider payload.
+- FCR acknowledges exact stored or duplicate receipts. Transient failures retry with bounded backoff; exhausted attempts remain in a reconciliation record. Replayed signed provider events can re-arm a pending receipt after credentials are provisioned.
+- This is an observation feed, not settlement verification, fulfillment authority, access grants, or approval to activate payment flags. FCR's `settlementVerified` remains false. Provisioning this feed does not enable Stripe charges, WooCommerce, JBH fulfillment, or paid entitlements.
+
+Production secret provisioning and an exact-release, real signed webhook round trip remain separate release gates. Do not claim receipt delivery until the JussPay outbox reports an exact FCR acknowledgement and the FCR founder dashboard shows the matching receipt.
