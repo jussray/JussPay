@@ -1,0 +1,35 @@
+{
+  // Dedicated WooCommerce/JussPay API sandbox. Publicly routable for an external
+  // WordPress staging site, but both the bridge and all payments are OFF until
+  // separately configured with test-only credentials and an exact store origin.
+  "name": "jusspay-woocommerce-sandbox",
+  "main": "src/worker.mjs",
+  "compatibility_date": "2026-11-05",
+  "workers_dev": true,
+  "preview_urls": false,
+  "durable_objects": {
+    "bindings": [
+      {"name":"BILLING","class_name":"BillingAccount"}
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["BillingAccount"]
+    }
+  ],
+  "vars": {
+    "STRIPE_LIVE": "false",
+    "PAYMENTS_ENABLED": "false",
+    "INTRODUCTORY_OFFERS_ENABLED": "false",
+    "APPROVED_PLANS": "{}",
+    "WOOCOMMERCE_BRIDGE_ENABLED": "false",
+    "JBH_ORDERS_ENABLED": "false",
+    "JBH_STRIPE_LIVE": "false",
+    "JBH_LIVE_CHARGES_APPROVED": "false",
+    "SUBSCRIPTIONS_TEST_ENABLED": "false"
+  },
+  "observability": {
+    "enabled": false
+  }
+}

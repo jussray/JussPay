@@ -3,6 +3,7 @@ import {handleJbh,JbhOrderBook} from './jbh-orders.mjs';
 import {handleTruthWeaverProof} from './truthweaver-proof.mjs';
 import {handleTruthWeaverSandboxCheckout} from './truthweaver-sandbox-checkout.mjs';
 import {merchantRoute, sandboxAccountConflicts, STRIPE_MERCHANTS} from './merchant-routes.mjs';
+import {createWooCommerceBridge} from './woocommerce-bridge.mjs';
 export {validatePurchase,JbhOrderBook};
 const ACCOUNT = STRIPE_MERCHANTS.jussco.accountId;
 const SITE_BILLING = Object.freeze({
@@ -105,7 +106,7 @@ function introEnabled(env){
 function requiresIntro(env){
   return env.STRIPE_LIVE==='true'||env.INTRODUCTORY_OFFERS_ENABLED==='true';
 }
-function introOffer(plan,env){
+export function introOffer(plan,env){
   return {billingMode:env.STRIPE_LIVE==='true'?'live':'test',firstInvoiceAmountMinor:100,renewalAmountMinor:plan.unitAmount,currency:'usd',interval:'month',termsUrl:plan.termsUrl};
 }
 function validIntroCheckout(session,env){
@@ -251,6 +252,8 @@ async function thinkTankEntitlementReadback(request,env){
       status:paidThrough?'active':'inactive',...(paidThrough?{paidThrough}:{})});
   }catch{fail(503,'membership_unavailable');}
 }
+const wooCommerceBridge=createWooCommerceBridge({boundedText,digest,fail,json,introOffer,introEnabled,plans,routeUser});
+
 // Public contract for app-server integrations; legacy routes remain authoritative.
 // Do not alias provider callbacks, JBH, sandbox-only or merchant-specific routes.
 const REST_V1_METHODS=Object.freeze({
@@ -267,6 +270,8 @@ export default {async fetch(request,env){try{
   if(url.pathname==='/entitlements/fcr')return await fcrEntitlementReadback(request,env);
   const siteBilling=url.pathname.match(/^\/v1\/(promptos|chief)\/(membership|offer|checkout)$/);
   if(siteBilling)return await siteBillingRequest(request,env,siteBilling[1],siteBilling[2]);
+  const wooCommerce=url.pathname.match(/^\/v1\/woocommerce\/(offer|checkout|membership)$/);
+  if(wooCommerce)return await wooCommerceBridge(request,env,wooCommerce[1]);
   if(url.pathname==='/v1'||url.pathname.startsWith('/v1/')){
     const target=url.pathname.slice(3);
     if(!Object.hasOwn(REST_V1_METHODS,target))return json({error:'not_found'},404);
@@ -394,6 +399,7 @@ export class BillingAccount {
     if(!existing)await this.state.storage.put('subject',input.subject);
     if(path==='/event')return await this.event(input);
     if(path==='/entitlements')return json({entitlements:await this.readEntitlements()});
+    if(path==='/checkout-proof')return await this.checkoutProof(input);
     if(path.startsWith('/subscriptions/')||path==='/orders/checkout')return await this.orderRoute(path,input);
     if(!['/checkout','/portal'].includes(path))fail(404,'not_found');
     const catalog=plans(this.env);
@@ -401,7 +407,7 @@ export class BillingAccount {
     if(path==='/checkout'&&!selectedPlan)fail(409,'product_not_available');
     if(path==='/checkout'&&input.product===EXACT_MATCH&&this.env.EXACT_MATCH_SANDBOX_CHECKOUT_ENABLED!=='true')fail(503,'exact_match_sandbox_checkout_paused');
     if(path==='/checkout'&&this.env.APPROVED_REFUND_POLICY!=='account_hold')fail(503,'refund_policy_not_approved');
-    if(path==='/checkout'&&await this.state.storage.get('suspended'))fail(409,'billing_account_suspended');
+    if(path==='/checkout'&&await this.isSuspended())fail(409,'billing_account_suspended');
     // A promised $1 first month must never silently turn into regular-price checkout.
     if(path==='/checkout'&&!selectedPlan.intro&&(input.introConsent!==undefined||requiresIntro(this.env)))fail(503,'introductory_offer_required');
     if(path==='/checkout'&&selectedPlan.intro){
@@ -459,7 +465,7 @@ export class BillingAccount {
           if(p.intro&&!validIntroCheckout(session,this.env))
             fail(503,'introductory_checkout_total_mismatch');
           if(!validAutomaticTax(session))fail(503,'checkout_tax_configuration_mismatch');
-          return json({url:session.url,...(p.intro?introOffer(p,this.env):{})});
+          return json({url:session.url,checkoutSessionId:session.id,...(p.intro?introOffer(p,this.env):{})});
         }
         await stripe(this.env,`checkout/sessions/${encodeURIComponent(attempt.id)}/expire`,'POST',{},`expire-${attempt.key||attempt.id}`);
       }
@@ -506,10 +512,41 @@ export class BillingAccount {
         });
       });
     }else await this.state.storage.put(`checkout:${input.product}`,{...attempt,id:s.id});
-    return json({url:s.url,...(p.intro?introOffer(p,this.env):{})});
+    return json({url:s.url,checkoutSessionId:s.id,...(p.intro?introOffer(p,this.env):{})});
   }catch(e){return json({error:e.status?e.message:'internal_error'},e.status||500);}}
+  async isSuspended(){return Boolean(await this.state.storage.get('suspended'));}
+  async checkoutProof(input){
+    const product=typeof input?.product==='string'?input.product:'';
+    const sessionId=typeof input?.checkoutSessionId==='string'?input.checkoutSessionId:'';
+    if(!/^[a-z0-9_]{1,80}$/.test(product)||!/^cs_(?:test|live)_[A-Za-z0-9_]+$/.test(sessionId))
+      fail(400,'invalid_checkout_proof');
+    if(await this.isSuspended())fail(409,'billing_account_suspended');
+    const catalog=plans(this.env);
+    const plan=Object.hasOwn(catalog,product)?catalog[product]:null;
+    if(!plan?.intro?.tax)fail(404,'product_not_available');
+    const attempt=await this.state.storage.get(`checkout:${product}`);
+    if(!attempt?.id||attempt.id!==sessionId)fail(403,'checkout_session_mismatch');
+    const customer=await this.state.storage.get('customer');
+    if(!customer)fail(404,'no_billing_account');
+    const session=await stripe(this.env,`checkout/sessions/${encodeURIComponent(sessionId)}`);
+    if(session.id!==sessionId||session.customer!==customer||
+       session.client_reference_id!==input.subject||session.metadata?.jusspay_product!==product||
+       session.mode!=='subscription'||session.livemode!==(this.env.STRIPE_LIVE==='true')||
+       session.amount_total!==100||session.automatic_tax?.enabled!==true||
+       session.billing_address_collection!=='required')
+      fail(403,'checkout_session_mismatch');
+    if(session.status!=='complete'||session.payment_status!=='paid')
+      return json({product,checkoutSessionId:sessionId,status:'processing',entitlements:[],until:0});
+    const subscription=typeof session.subscription==='string'?session.subscription:session.subscription?.id;
+    if(!/^sub_[A-Za-z0-9_]+$/.test(subscription||''))fail(409,'payment_processing');
+    const {row}=await this.subscriptionRow(subscription,customer,input.subject);
+    if(row.product!==product)fail(403,'checkout_product_mismatch');
+    await this.state.storage.put(`subscription:${subscription}`,row);
+    return json({product,checkoutSessionId:sessionId,status:row.active?'active':'processing',
+      entitlements:row.active?row.entitlements:[],until:row.active?row.until:0});
+  }
   async readEntitlements(){
-    if(await this.state.storage.get('suspended'))return [];
+    if(await this.isSuspended())return [];
     const rows=await this.state.storage.list({prefix:'subscription:'});const now=Date.now()/1000;const catalog=plans(this.env);
     const result=[];const customer=await this.state.storage.get('customer');
     for(const [key,row] of rows){
