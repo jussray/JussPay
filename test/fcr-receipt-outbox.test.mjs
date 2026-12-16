@@ -29,7 +29,7 @@ test('outbox preserves pending receipt while credentials are absent and drains a
   const result=await flushFcrReceiptQueue(storage,env,async()=>new Response(JSON.stringify({accepted:true,receiptId:item.receiptId,duplicate:false}),{status:201}));
   assert.deepEqual(result,{state:'processed',pending:0});
   assert.equal(await storage.get('fcr-receipt:'+item.receiptId),undefined);
-  const delivered=await storage.get('fcr-receipt-delivered:'+item.receiptId);
+  const delivered=await storage.get('fcr-delivered:'+item.receiptId);
   assert.equal(typeof delivered.deliveredAt,'number');
   assert.equal(await enqueueFcrReceipt(storage,item,env).then(x=>x.state),'duplicate');
   assert.equal(storage.alarm,null);
