@@ -6,7 +6,7 @@ export async function enqueueFcrReceipt(storage,receipt,env) {
   if(!storage||!receipt)throw new TypeError('fcr_receipt_storage_required');
   const key=prefix+receipt.receiptId;
   const existing=await storage.get(key);
-  if(existing?.delivered===true||await storage.get('fcr-receipt-delivered:'+receipt.receiptId))return {state:'duplicate'};
+  if(existing?.delivered===true||await storage.get('fcr-delivered:'+receipt.receiptId))return {state:'duplicate'};
   if(!existing)await storage.put(key,{receipt,attempts:0,nextAttemptAt:0,delivered:false});
   const armed=await armFcrReceiptQueue(storage,env);
   return {state:existing?'pending':'queued',armed};
@@ -38,7 +38,7 @@ export async function flushFcrReceiptQueue(storage,env,fetchImpl=fetch) {
     await storage.put(key,next);
     const result=await sendFcrCommerceReceipt(env,job.receipt,fetchImpl);
     if(result.state==='delivered'){
-      await storage.put('fcr-receipt-delivered:'+job.receipt.receiptId,{deliveredAt:Date.now(),duplicate:result.duplicate});
+      await storage.put('fcr-delivered:'+job.receipt.receiptId,{deliveredAt:Date.now(),duplicate:result.duplicate});
       await storage.delete(key);
     }
   }
