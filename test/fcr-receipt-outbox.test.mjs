@@ -21,11 +21,10 @@ const receipt=()=>createFcrCommerceReceipt({eventId:'evt_outbox',orderRef:'order
 test('outbox preserves pending receipt while credentials are absent and drains after provisioning',async()=>{
   const storage=new Storage(),item=await receipt();
   assert.equal((await enqueueFcrReceipt(storage,item,{STRIPE_LIVE:'true',RELEASE_SHA:sha})).state,'queued');
-  assert.equal(storage.alarm,null);
-  assert.equal((await flushFcrReceiptQueue(storage,{STRIPE_LIVE:'true',RELEASE_SHA:sha})).state,'not_configured');
+  assert.ok(storage.alarm,'pending receipts must arm a retry even before credentials are provisioned');
+  assert.deepEqual(await flushFcrReceiptQueue(storage,{STRIPE_LIVE:'true',RELEASE_SHA:sha}),{state:'not_configured',pending:1});
   assert.equal((await storage.list({prefix:'fcr-receipt:'})).size,1);
-  assert.equal(await armFcrReceiptQueue(storage,env),true);
-  assert.ok(storage.alarm);
+  assert.ok(storage.alarm>Date.now(),'unconfigured receipts must retain a bounded retry alarm');
   const result=await flushFcrReceiptQueue(storage,env,async()=>new Response(JSON.stringify({accepted:true,receiptId:item.receiptId,duplicate:false}),{status:201}));
   assert.deepEqual(result,{state:'processed',pending:0});
   assert.equal(await storage.get('fcr-receipt:'+item.receiptId),undefined);
