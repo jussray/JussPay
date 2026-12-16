@@ -678,7 +678,8 @@ export class JbhOrderBook{
     const pendingPrivate=this.privateDeliveryConfig()&&(await storage.list({prefix:'private-pending:',limit:1})).size>0;
     const pendingConfirmation=this.confirmationConfig()&&(await storage.list({prefix:'confirmation-pending:',limit:1})).size>0;
     const pendingFcr=fcrReceiptConfig(this.env)&&(await storage.list({prefix:'fcr-receipt:',limit:1})).size>0;
-    if(!pendingPrivate&&!pendingConfirmation&&!pendingFcr)await storage.deleteAlarm();
+    if(pendingPrivate||pendingConfirmation||pendingFcr)await storage.setAlarm(Date.now()+60000);
+    else await storage.deleteAlarm();
   }
 
   async privateDeliveryPending(id){
