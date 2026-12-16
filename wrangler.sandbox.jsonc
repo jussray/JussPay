@@ -3,6 +3,7 @@
   // Its receiver binding must never target the production payment-control Worker.
   // Workers Builds for this Worker MUST deploy with --config wrangler.sandbox.jsonc.
   // The default wrangler.jsonc targets production Worker "jusspay" and name-mismatches this sandbox build.
+  // Preview builds MUST use: npx wrangler versions upload --config wrangler.sandbox.jsonc (not wrangler deploy).
   "name": "jusspay-jbh-sandbox",
   "main": "src/worker.mjs",
   "compatibility_date": "2026-11-05",
