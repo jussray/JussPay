@@ -12,8 +12,7 @@ export async function enqueueFcrReceipt(storage,receipt,env) {
   return {state:existing?'pending':'queued',armed};
 }
 
-export async function armFcrReceiptQueue(storage,env) {
-  if(!fcrReceiptConfig(env))return false;
+export async function armFcrReceiptQueue(storage,_env) {
   const pending=await storage.list({prefix,limit:1});
   if(pending.size===0)return false;
   const alarm=await storage.getAlarm();
@@ -22,7 +21,12 @@ export async function armFcrReceiptQueue(storage,env) {
 }
 
 export async function flushFcrReceiptQueue(storage,env,fetchImpl=fetch) {
-  if(!fcrReceiptConfig(env))return {state:'not_configured',pending:(await storage.list({prefix,limit:100})).size};
+  if(!fcrReceiptConfig(env)){
+    const pending=(await storage.list({prefix,limit:100})).size;
+    if(pending===0)await storage.deleteAlarm();
+    else await storage.setAlarm(Date.now()+60*60*1000);
+    return {state:'not_configured',pending};
+  }
   const now=Date.now();
   const rows=await storage.list({prefix,limit:20});
   for(const [key,job] of rows){
