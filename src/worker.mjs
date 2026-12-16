@@ -4,6 +4,8 @@ import {handleTruthWeaverProof} from './truthweaver-proof.mjs';
 import {handleTruthWeaverSandboxCheckout} from './truthweaver-sandbox-checkout.mjs';
 import {merchantRoute, sandboxAccountConflicts, STRIPE_MERCHANTS} from './merchant-routes.mjs';
 import {createWooCommerceBridge} from './woocommerce-bridge.mjs';
+import {createFcrCommerceReceipt} from './fcr-receipts.mjs';
+import {enqueueFcrReceipt,armFcrReceiptQueue,flushFcrReceiptQueue} from './fcr-receipt-outbox.mjs';
 export {validatePurchase,JbhOrderBook};
 const ACCOUNT = STRIPE_MERCHANTS.jussco.accountId;
 const SITE_BILLING = Object.freeze({
@@ -392,6 +394,11 @@ export default {async fetch(request,env){try{
 export class BillingAccount {
   constructor(state,env){this.state=state;this.env=env;this.tail=Promise.resolve();}
   fetch(request){const run=this.tail.then(()=>this.handle(request));this.tail=run.catch(()=>{});return run;}
+  alarm(){
+    const run=this.tail.then(()=>flushFcrReceiptQueue(this.state.storage,this.env));
+    this.tail=run.catch(()=>{});
+    return run;
+  }
   async handle(request){try{
     const input=await request.json();const path=new URL(request.url).pathname;
     const existing=await this.state.storage.get('subject');
@@ -678,7 +685,12 @@ export class BillingAccount {
   async event({event,customerId,subject}){
     const orderResult=await this.orderEvent(event);
     if(orderResult)return orderResult;
-    if(await this.state.storage.get(`event:${event.id}`))return json({received:true,duplicate:true});
+    const priorEvent=await this.state.storage.get(`event:${event.id}`);
+    if(priorEvent){
+      if(priorEvent.fcrReceipt)await enqueueFcrReceipt(this.state.storage,priorEvent.fcrReceipt,this.env);
+      await armFcrReceiptQueue(this.state.storage,this.env);
+      return json({received:true,duplicate:true});
+    }
     const existingCustomer=await this.state.storage.get('customer');if(existingCustomer && existingCustomer!==customerId)fail(403,'customer_mismatch');
     let subscription;
     const o=event.data.object;
@@ -690,14 +702,50 @@ export class BillingAccount {
       // Fetch inside serialized account object; old deliveries cannot overwrite a newer snapshot.
       ({row}=await this.subscriptionRow(subscription,customerId,subject));
     }else if(!['charge.refunded','charge.dispute.created'].includes(event.type))fail(400,'missing_subscription');
+    let fcrReceipt=null;
+    try{
+      const occurredAt=Number.isSafeInteger(event.created)&&event.created>0?new Date(event.created*1000).toISOString():null;
+      const allowedProducts=new Set(['jbh','truthweaver','chief','sol','promptos','fcr','thinktank']);
+      let receiptProduct=row?.product||null,orderRef=null,receiptEvent=null,grossMinor=null;
+      if(event.type==='invoice.paid'&&o.status==='paid'&&o.currency==='usd'&&Number.isSafeInteger(o.amount_paid)&&o.amount_paid>0){
+        receiptEvent='payment_recorded';grossMinor=o.amount_paid;orderRef=o.id;
+      }else if(['charge.refunded','charge.dispute.created'].includes(event.type)){
+        const invoiceId=typeof o.invoice==='string'?o.invoice:o.invoice?.id;
+        if(typeof invoiceId==='string'&&/^in_/.test(invoiceId)){
+          const invoice=await stripe(this.env,`invoices/${encodeURIComponent(invoiceId)}`);
+          const invoiceSubscription=invoice.parent?.subscription_details?.subscription||invoice.subscription;
+          if(typeof invoiceSubscription==='string'){
+            const current=await this.state.storage.get(`subscription:${invoiceSubscription}`);
+            const currentProduct=current?.product;
+            if(currentProduct)receiptProduct=currentProduct;
+            else{
+              const resolved=await this.subscriptionRow(invoiceSubscription,customerId,subject);
+              receiptProduct=resolved.row?.product||receiptProduct;
+            }
+            orderRef=invoiceId;receiptEvent=event.type==='charge.dispute.created'?'dispute_hold':'refund_hold';
+          }
+        }
+      }
+      if(occurredAt&&allowedProducts.has(receiptProduct)&&receiptEvent&&orderRef){
+        fcrReceipt=await createFcrCommerceReceipt({
+          eventId:event.id,orderRef,product:receiptProduct,event:receiptEvent,
+          grossMinor,occurredAt,releaseSha:this.env.RELEASE_SHA
+        });
+      }
+    }catch{
+      // Receipt projection is a separate evidence plane; it never blocks Stripe reconciliation.
+      fcrReceipt=null;
+    }
     await this.state.storage.transaction(async txn=>{
       if(await txn.get(`event:${event.id}`))return;
       await txn.put('customer',customerId);
       // Conservative account-wide suspension requires founder review; renewals cannot undo refunds/disputes.
       if(['charge.refunded','charge.dispute.created'].includes(event.type))await txn.put('suspended',{event:event.id,reason:event.type});
       if(row)await txn.put(`subscription:${subscription}`,row);
-      await txn.put(`event:${event.id}`,{type:event.type,processedAt:Date.now()});
+      await txn.put(`event:${event.id}`,{type:event.type,processedAt:Date.now(),...(fcrReceipt?{fcrReceipt}:{})});
+      if(fcrReceipt)await txn.put(`fcr-receipt:${fcrReceipt.receiptId}`,{receipt:fcrReceipt,attempts:0,nextAttemptAt:0,delivered:false});
     });
+    if(fcrReceipt)await armFcrReceiptQueue(this.state.storage,this.env);
     return json({received:true});
   }
 }
