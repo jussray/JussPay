@@ -11,7 +11,7 @@ async function hash(value) {
 }
 
 export function fcrReceiptConfig(env) {
-  if (!env || env.STRIPE_LIVE !== 'true' || !SHA.test(env.RELEASE_SHA || '') ||
+  if (!env || (env.STRIPE_LIVE !== 'true' && env.JBH_STRIPE_LIVE !== 'true') || !SHA.test(env.RELEASE_SHA || '') ||
       typeof env.FCR_RECEIPT_INGEST_KEY !== 'string' ||
       env.FCR_RECEIPT_INGEST_KEY.length < 32 || env.FCR_RECEIPT_INGEST_KEY.length > 512) return null;
   if (env.FCR_RECEIPT_INGEST_URL && env.FCR_RECEIPT_INGEST_URL !== FCR_RECEIPT_URL) return null;
