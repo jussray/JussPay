@@ -52,7 +52,7 @@ test('transport validates exact FCR acknowledgement and never sends when unconfi
     return new Response(JSON.stringify({accepted:true,receiptId:receipt.receiptId,duplicate:false}),{status:201});
   });
   assert.deepEqual(ok,{state:'delivered',duplicate:false});
-  const conflict=await sendFcrCommerceReceipt(env,receipt,async()=>new Response(JSON.stringify({accepted:false,error:'receipt_conflict'}),{status:409}));
+  const conflict=await sendFcrCommerceReceipt(env,receipt,async()=>{calls++;return new Response(JSON.stringify({accepted:false,error:'receipt_conflict'}),{status:409});});
   assert.deepEqual(conflict,{state:'retry'});
   assert.equal(calls,2);
 });
