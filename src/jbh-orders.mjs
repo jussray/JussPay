@@ -13,6 +13,8 @@ import {jbhVendorAdapters,liveVendorAuthority,vendorOwnerPlan} from './jbh-vendo
 import {jbhConfigurationReview} from './jbh-preflight.mjs';
 import {jbhFounderApproved} from './jbh-live-policy.mjs';
 import {sandboxAccountConflicts, STRIPE_MERCHANTS} from './merchant-routes.mjs';
+import {createFcrCommerceReceipt,fcrReceiptConfig} from './fcr-receipts.mjs';
+import {enqueueFcrReceipt,flushFcrReceiptQueue} from './fcr-receipt-outbox.mjs';
 
 // Juss Ray Beauty Co is the only permitted live merchant. Sandbox retains its own
 // account ID and never shares the live order book.
@@ -570,10 +572,19 @@ export class JbhOrderBook{
       const receipt=await storage.get('private-receipt:'+id);
       if(receipt?.delivered!==true||receipt.receiverState!=='awaiting_owner_review')fail(409,'private_receipt_unconfirmed');
     }
+    const dispatchedAt=Date.now();
     await storage.transaction(async txn=>{
-      await txn.put(`fulfillment:${id}`,{...f,status:'dispatched',dispatchedAt:Date.now(),note});
+      await txn.put(`fulfillment:${id}`,{...f,status:'dispatched',dispatchedAt,note});
       await txn.delete(`queue:${id}`);
     });
+    try{
+      const receipt=await createFcrCommerceReceipt({
+        eventId:`jbh-dispatch:${id}:${dispatchedAt}`,orderRef:id,product:'jbh',
+        event:'fulfillment_dispatched',grossMinor:null,occurredAt:new Date(dispatchedAt).toISOString(),
+        releaseSha:this.env.RELEASE_SHA
+      });
+      await enqueueFcrReceipt(storage,receipt,this.env);
+    }catch{/* FCR is a separate observation plane; dispatch state remains authoritative here. */}
     return json({id,status:'dispatched'});
   }
 
@@ -643,7 +654,7 @@ export class JbhOrderBook{
   privateDeliveryConfig(){return Boolean(privateReceiptSettings(this.env));}
 
   async armConfirmation(){
-    if(!this.confirmationConfig()&&!this.privateDeliveryConfig())return;
+    if(!this.confirmationConfig()&&!this.privateDeliveryConfig()&&!fcrReceiptConfig(this.env))return;
     const storage=this.state.storage;
     const existing=await storage.getAlarm();
     if(existing===null||existing>Date.now()+1000)await storage.setAlarm(Date.now()+1000);
@@ -658,14 +669,16 @@ export class JbhOrderBook{
   }
 
   async processDeliveryJobs(){
-    if(!this.privateDeliveryConfig()&&!this.confirmationConfig())return;
+    if(!this.privateDeliveryConfig()&&!this.confirmationConfig()&&!fcrReceiptConfig(this.env))return;
     const storage=this.state.storage;
     await storage.setAlarm(Date.now()+60000);
     if(this.privateDeliveryConfig())await this.processPrivateDeliveries();
     if(this.confirmationConfig())await this.processConfirmations();
+    if(fcrReceiptConfig(this.env))await flushFcrReceiptQueue(storage,this.env);
     const pendingPrivate=this.privateDeliveryConfig()&&(await storage.list({prefix:'private-pending:',limit:1})).size>0;
     const pendingConfirmation=this.confirmationConfig()&&(await storage.list({prefix:'confirmation-pending:',limit:1})).size>0;
-    if(!pendingPrivate&&!pendingConfirmation)await storage.deleteAlarm();
+    const pendingFcr=fcrReceiptConfig(this.env)&&(await storage.list({prefix:'fcr-receipt:',limit:1})).size>0;
+    if(!pendingPrivate&&!pendingConfirmation&&!pendingFcr)await storage.deleteAlarm();
   }
 
   async privateDeliveryPending(id){
@@ -758,6 +771,7 @@ export class JbhOrderBook{
     const storage=this.state.storage;
     if(await storage.get(`event:${event.id}`)){
       const existing=await storage.get(`event:${event.id}`);
+      if(existing?.fcrReceipt)await enqueueFcrReceipt(storage,existing.fcrReceipt,this.env);
       if(existing?.orderId){await this.armConfirmation();await this.forwardPrivateHold(existing.orderId);await this.forwardPrivateReceipt(existing.orderId);await this.settlePrivateDelivery(existing.orderId);}
       return json({received:true,duplicate:true});
     }
@@ -808,6 +822,20 @@ export class JbhOrderBook{
     }
 
     // Schedule before committing the outbox so a crash cannot strand an enabled job.
+    let fcrReceipt=null;
+    try{
+      const occurredAt=Number.isSafeInteger(event.created)&&event.created>0?new Date(event.created*1000).toISOString():null;
+      const receiptEvent=next?.status==='paid'?'payment_recorded':
+        next?.status==='disputed'?'dispute_hold':
+        ['refunded','partially_refunded'].includes(next?.status)?'refund_hold':null;
+      if(occurredAt&&receiptEvent&&jbhLive(this.env)){
+        fcrReceipt=await createFcrCommerceReceipt({
+          eventId:event.id,orderRef:order.id,product:'jbh',event:receiptEvent,
+          grossMinor:receiptEvent==='payment_recorded'?order.total:null,
+          occurredAt,releaseSha:this.env.RELEASE_SHA
+        });
+      }
+    }catch{/* Receipt projection cannot block verified order reconciliation. */}
     const privateWork=queue==='add'||Boolean(next&&['refunded','partially_refunded','disputed'].includes(next.status));
     if(privateWork)await this.armConfirmation();
     await storage.transaction(async txn=>{
@@ -826,8 +854,10 @@ export class JbhOrderBook{
         }
         await txn.put(`private-receipt:${orderId}`,{delivered:false,payload:{eventId:event.id,livemode:jbhLive(this.env),orderId,paymentIntentId:next.paymentIntent,state:'awaiting_owner_dispatch'}});
       }
-      await txn.put(`event:${event.id}`,{type:event.type,orderId,processedAt:Date.now(),...(reason?{note:reason}:{})});
+      await txn.put(`event:${event.id}`,{type:event.type,orderId,processedAt:Date.now(),...(reason?{note:reason}:{}),...(fcrReceipt?{fcrReceipt}:{})});
+      if(fcrReceipt)await txn.put(`fcr-receipt:${fcrReceipt.receiptId}`,{receipt:fcrReceipt,attempts:0,nextAttemptAt:0,delivered:false});
     });
+    if(fcrReceipt)await enqueueFcrReceipt(storage,fcrReceipt,this.env);
     await this.forwardPrivateHold(orderId);
     await this.forwardPrivateReceipt(orderId);
     await this.settlePrivateDelivery(orderId);
