@@ -107,3 +107,14 @@ test('production may call only the existing private receipt Worker through a ser
   assert.equal(runtime.vars.JBH_LIVE_CHARGES_APPROVED, 'false');
   assert.equal(runtime.previews.vars.JBH_PRIVATE_RECEIPTS_ENABLED, 'false');
 });
+
+test('sandbox and production Worker names stay distinct for Workers Builds', () => {
+  // Regression guard (2026-12-16): the jusspay-jbh-sandbox Workers Builds
+  // trigger failed on a deploy name mismatch. The sandbox build must deploy
+  // with --config wrangler.sandbox.jsonc; the default wrangler.jsonc targets
+  // production "jusspay". Renaming either config to match the other would
+  // cross the sandbox/production boundary and is forbidden.
+  assert.match(config, /^\s*"name":\s*"jusspay-jbh-sandbox"/m);
+  assert.match(productionConfig, /^\s*"name":\s*"jusspay"/m);
+  assert.match(config, /Workers Builds for this Worker MUST deploy with --config wrangler\.sandbox\.jsonc/);
+});
