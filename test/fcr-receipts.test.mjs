@@ -8,6 +8,7 @@ const env={STRIPE_LIVE:'true',RELEASE_SHA:sha,FCR_RECEIPT_INGEST_KEY:key};
 
 test('FCR receipt config is live-only, release-bound and server-secret-only',()=>{
   assert.equal(fcrReceiptConfig({...env,STRIPE_LIVE:'false'}),null);
+  assert.deepEqual(fcrReceiptConfig({...env,STRIPE_LIVE:'false',JBH_STRIPE_LIVE:'true'}),{url:FCR_RECEIPT_URL,key,releaseSha:sha});
   assert.equal(fcrReceiptConfig({...env,FCR_RECEIPT_INGEST_KEY:''}),null);
   assert.equal(fcrReceiptConfig({...env,RELEASE_SHA:'short'}),null);
   assert.equal(fcrReceiptConfig({...env,FCR_RECEIPT_INGEST_URL:'https://attacker.example/collect'}),null);
