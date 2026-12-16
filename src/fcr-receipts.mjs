@@ -44,7 +44,7 @@ export async function sendFcrCommerceReceipt(env, receipt, fetchImpl=fetch) {
   const config = fcrReceiptConfig(env);
   if (!config) return {state:'not_configured'};
   if (!receipt || receipt.schema !== 'jusspay/commerce-receipt@v1' ||
-      receipt.mode !== 'live' || receipt.releaseSha !== config.releaseSha ||
+      receipt.mode !== 'live' || !SHA.test(receipt.releaseSha || '') ||
       !SHA256.test(receipt.receiptId || '') || !SHA256.test(receipt.orderRefHash || '')) {
     return {state:'invalid_receipt'};
   }

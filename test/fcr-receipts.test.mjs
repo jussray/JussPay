@@ -56,3 +56,19 @@ test('transport validates exact FCR acknowledgement and never sends when unconfi
   assert.deepEqual(conflict,{state:'retry'});
   assert.equal(calls,2);
 });
+
+test('pending receipts remain deliverable after a Worker release changes',async()=>{
+  const originalReleaseSha='b'.repeat(40);
+  const currentReleaseSha='c'.repeat(40);
+  const pending=await createFcrCommerceReceipt({
+    eventId:'evt_previous_release',orderRef:'order-previous-release',product:'jbh',
+    event:'payment_recorded',grossMinor:2500,occurredAt:'2026-12-15T12:00:00.000Z',releaseSha:originalReleaseSha
+  });
+  const currentEnv={...env,RELEASE_SHA:currentReleaseSha};
+  const result=await sendFcrCommerceReceipt(currentEnv,pending,async(url,options)=>{
+    assert.equal(url,FCR_RECEIPT_URL);
+    assert.equal(JSON.parse(options.body).releaseSha,originalReleaseSha);
+    return new Response(JSON.stringify({accepted:true,receiptId:pending.receiptId,duplicate:false}),{status:201});
+  });
+  assert.deepEqual(result,{state:'delivered',duplicate:false});
+});
