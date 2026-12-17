@@ -4,6 +4,7 @@ import {PRODUCTION_RESPONSIVE_CSS} from './responsive-polish.mjs';
 import {attachPublicReleaseWitness, BODY_HEADER, COMMIT_HEADER} from './public-release-witness.mjs';
 import {accountSigninConfig,serveAccountSignin} from './account-signin.mjs';
 import {serveAccountReset} from './account-reset.mjs';
+import {servePublicNavigation,publicNavigationEnabled,NAV_FRAGMENT} from './public-navigation.mjs';
 // JussPay public presentation only. Never proxy checkout or private APIs.
 const HEADERS = Object.freeze({
   'x-content-type-options': 'nosniff',
@@ -51,6 +52,8 @@ async function accessAccount(request,env){
 export default {
   async fetch(request, env) {
     const path = new URL(request.url).pathname;
+    const navigation=servePublicNavigation(request,env,HEADERS);
+    if(navigation)return navigation;
     if(path==='/account/session')return accountSession(request,env);
     if(env.SITE_ACCOUNT_ACCESS_ENABLED==='true'){
       if(path==='/account')return accessAccount(request,env);
@@ -95,11 +98,12 @@ export default {
         if(!primaryStyleSeen){primaryStyleSeen=true;el.append(PRODUCTION_RESPONSIVE_CSS,{html:true});}
       }}).on('head',{element(el){
         el.append('<style id="full-scene-viewport-fit">'+FULL_SCENE_CSS+'</style>',{html:true});
+        if(publicNavigationEnabled(env))el.append(NAV_FRAGMENT,{html:true});
       }});
-      if(env.SITE_ACCOUNT_ACCESS_ENABLED==='true'||accountSigninConfig(env))writer.on('body',{element(el){
+      if(!publicNavigationEnabled(env)&&(env.SITE_ACCOUNT_ACCESS_ENABLED==='true'||accountSigninConfig(env)))writer.on('body',{element(el){
         el.append('<a href="/account" style="position:fixed;z-index:9999;bottom:16px;right:16px;padding:12px 18px;background:#102b26;color:#ffe5a2;border:1px solid #c6a15b;border-radius:24px;font:600 14px system-ui;text-decoration:none">Sign in</a>',{html:true});
       }});
-      else if(enabled&&!signinEnabled)writer.on('body',{element(el){
+      else if(!publicNavigationEnabled(env)&&enabled&&!signinEnabled)writer.on('body',{element(el){
         el.append('<a href="/account" style="position:fixed;z-index:9999;bottom:16px;right:16px;padding:12px 18px;background:#102b26;color:#ffe5a2;border:1px solid #c6a15b;border-radius:24px;font:600 14px system-ui;text-decoration:none">Account &amp; billing (sandbox)</a>',{html:true});
       }});
       const rendered = writer.transform(response);
