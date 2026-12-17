@@ -2,6 +2,11 @@
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>JussPay | Account &amp; billing</title>
 <style>
 :root{color-scheme:dark;font:16px/1.5 system-ui;background:#071c18;color:#f5f2e8}body{margin:auto;max-width:52rem;padding:clamp(1rem,4vw,3rem)}a{color:#f0d391}header{display:flex;justify-content:space-between;align-items:center;gap:1rem}h1{font-size:clamp(2rem,5vw,3.3rem);line-height:1.15}h2{font-size:1.3rem}section{background:#12332c;border:1px solid #476e5e;border-radius:18px;padding:1.4rem;margin:1rem 0}label{display:block;margin:.8rem 0}input:not([type=checkbox]),button{font:inherit;padding:.75rem;border-radius:9px;border:1px solid #698578}input:not([type=checkbox]){display:block;box-sizing:border-box;width:100%;background:#091f1b;color:inherit}button{background:#ead29a;color:#122c25;font-weight:650;cursor:pointer;margin:.4rem .4rem .4rem 0}button:disabled{opacity:.5;cursor:not-allowed}.muted{color:#b4c9bf}.offer{border-top:1px solid #476e5e;padding:1rem 0}[hidden]{display:none!important}
+
+/* Static glass (payment path: no motion theatrics, no scroll reveal). */
+body{background:radial-gradient(ellipse at 80% -10%,rgba(233,196,119,.14),transparent 46%),radial-gradient(ellipse at 10% 30%,rgba(55,185,139,.12),transparent 42%),#071c18;background-attachment:fixed}
+section{background:linear-gradient(150deg,rgba(29,65,50,.72),rgba(5,23,18,.66));-webkit-backdrop-filter:blur(14px) saturate(1.25);backdrop-filter:blur(14px) saturate(1.25);border-color:rgba(233,196,119,.38);box-shadow:inset 0 1px 0 rgba(255,240,200,.14),0 16px 40px -22px rgba(0,0,0,.6)}
+@media(prefers-reduced-transparency:reduce){section{background:#12332c;-webkit-backdrop-filter:none;backdrop-filter:none}}
 </style><script src="/account.js" defer></script></head><body>
 <header><a href="/">JussPay</a><span class="muted">SANDBOX · no real charges</span></header>
 <h1>Account &amp; billing</h1><p>Sign in to a verified account to access your billing and subscriptions.</p>
