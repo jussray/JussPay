@@ -42,16 +42,19 @@ export async function handleTruthWeaverSandboxCheckout(request,env){
   const provider={STRIPE_SECRET_KEY:env.TW_SANDBOX_STRIPE_KEY,STRIPE_API_VERSION:env.TW_STRIPE_API_VERSION,STRIPE_FETCH:env.STRIPE_FETCH};
   const account=await stripe(provider,'account');
   if(account.id!==sandboxAccount||account.charges_enabled!==true)fail(503,'sandbox_merchant_not_ready');
+  const metadata={offerKey:data.offerKey,sku:offer.sku,stripeAccount:sandboxAccount,
+    userId:data.userId,analysisId:data.analysisId,claimNonce:data.claimNonce};
   const created=await stripe(provider,'checkout/sessions','POST',{
     mode:'payment', 'payment_method_types[0]':'card','automatic_tax[enabled]':'true',
     success_url:returnOrigin+'/fulfillment',cancel_url:returnOrigin+'/shop',
     'line_items[0][price_data][currency]':'usd','line_items[0][price_data][unit_amount]':String(offer.amount),
     'line_items[0][price_data][tax_behavior]':'inclusive','line_items[0][quantity]':'1',
     'line_items[0][price_data][product_data][name]':offer.name,
-    'metadata[offerKey]':data.offerKey,'metadata[sku]':offer.sku,
-    'metadata[stripeAccount]':sandboxAccount,'metadata[userId]':data.userId,
-    'metadata[analysisId]':data.analysisId,'metadata[claimNonce]':data.claimNonce
+    ...Object.fromEntries(Object.entries(metadata).map(([key,value])=>['metadata['+key+']',value]))
   },'tw-'+data.offerKey+'-sandbox:'+await digest(JSON.stringify(fields.map(k=>data[k]))));
+  if(!created?.metadata||Object.entries(metadata).some(([key,value])=>
+    !Object.hasOwn(created.metadata,key)||created.metadata[key]!==value))
+    fail(502,'sandbox_session_unverified');
   let url;try{url=new URL(created?.url);}catch{fail(502,'sandbox_session_unverified');}
   if(created?.livemode!==false||created?.mode!=='payment'||!sessionId.test(created?.id||'')||
     url.origin!=='https://checkout.stripe.com'||url.username||url.password||

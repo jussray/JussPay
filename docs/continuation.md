@@ -125,3 +125,8 @@ checkout, webhook, independent release identity, and signed-in entitlement.
 ## 2026-12-16: public navigation and account wiring candidate
 
 Six existing landing controls route through a dedicated navigation module when SITE_PUBLIC_NAV_ENABLED=true. The locked immersive HTML is untouched. Public Explore, Pricing, Solutions and Support pages do not imply live billing, approved prices or an operating helpdesk. The account entry reuses the existing verified session route. Registration requires a separately opted-in SITE_ACCOUNT_REGISTRATION_ENABLED and confirmed identity provider; it never adopts a signup session. Founder authorization remains server-side and requires the existing verified immutable subject and MFA. The anonymous navigation preview manifest is separate from the original exact-parity QA target. Before any production promotion, verify browser behavior, independently approve the new response contract, provision the verified auth provider and founder identity privately, and run exact-head CI. No live billing activation is part of this change.
+
+## 2026-12-17: TruthWeaver sandbox Checkout response binding
+
+- Tested against JussPay main `ee1b8a79774626f9204ac30311d67704235ce5dc`. A mocked same-price Stripe session with unrelated metadata was accepted before the fix. The server now rejects a response whose metadata does not match the account, verified user, analysis, offer, SKU and attempt sent in that request.
+- Local regression coverage uses mocked Stripe responses. Hosted exact-head checks, independent review, an isolated sandbox deployment and an actual test-mode transaction are separate pending proof. No production payments, credentials, origins, routes or Cloudflare bindings were changed.
