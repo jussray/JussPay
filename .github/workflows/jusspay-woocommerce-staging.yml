@@ -80,7 +80,7 @@ jobs:
           test -n "$CLOUDFLARE_API_TOKEN"
           [[ "$CLOUDFLARE_ACCOUNT_ID" =~ ^[a-f0-9]{32}$ ]]
           [[ "$JUSSPAY_WOOCOMMERCE_STAGING_URL" =~ ^https://jusspay-woocommerce-sandbox\.[a-z0-9-]+\.workers\.dev/?$ ]]
-          "$RUNNER_TEMP/jusspay-woo-cli/node_modules/.bin/wrangler" deploy --config wrangler.woocommerce-sandbox.jsonc --name jusspay-woocommerce-sandbox | tee "$RUNNER_TEMP/jusspay-woo-deploy.log"
+          "$RUNNER_TEMP/jusspay-woo-cli/node_modules/.bin/wrangler" deploy --config wrangler.woocommerce-sandbox.jsonc --name jusspay-woocommerce-sandbox --var "RELEASE_SHA:$GITHUB_SHA" | tee "$RUNNER_TEMP/jusspay-woo-deploy.log"
           node --input-type=module -e '
             import {readFileSync} from "node:fs";
             const expected=new URL(process.env.JUSSPAY_WOOCOMMERCE_STAGING_URL).origin;
@@ -100,11 +100,17 @@ jobs:
             let body=null;try{body=JSON.parse(text);}catch{}
             return {status:response.status,body};
           }
+          const expected=process.env.GITHUB_SHA;
+          if(!/^[a-f0-9]{40}$/.test(expected??''))throw new Error('Exact Woo staging release SHA required');
+          const version=await read('/v1/version',{cache:'no-store'});
+          if(version.status!==200||version.body?.ok!==true||version.body?.service!=='JussPay'||version.body?.sha!==expected){
+            throw new Error('Woo staging release identity does not match the reviewed SHA');
+          }
           const health=await read('/v1/health');
           if(health.status!==503||health.body?.configured!==false)throw new Error('Woo staging health is not fail-closed');
           const offer=await read('/v1/woocommerce/offer',{method:'POST',headers:{'content-type':'application/json'},body:'{}'});
           if(offer.status!==503||offer.body?.error!=='woocommerce_bridge_unavailable')throw new Error('Woo staging bridge unexpectedly available');
           const missing=await read('/v1/woocommerce/not-a-route',{method:'POST',headers:{'content-type':'application/json'},body:'{}'});
           if(missing.status!==404||missing.body?.error!=='not_found')throw new Error('Woo staging unknown route did not fail closed');
-          console.log(JSON.stringify({origin,health:health.status,bridge:offer.status,unknown:missing.status}));
+          console.log(JSON.stringify({origin,sha:expected,health:health.status,bridge:offer.status,unknown:missing.status}));
           NODE
