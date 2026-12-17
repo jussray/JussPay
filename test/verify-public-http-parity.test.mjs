@@ -84,3 +84,27 @@ test('reviewed production response and exact recovered responsive CSS are separa
   ])assert.equal((await run(change)).ok,false);
   assert.equal((await run(x=>x,{...snapshot,responsiveCssSha256:'0'.repeat(64)})).ok,false);
 });
+
+test('exact staging parity rejects a stale or unstamped public Worker even when its HTML matches', async () => {
+  const expectedPreviewSha = 'a'.repeat(40);
+  for (const commit of [null, 'b'.repeat(40), expectedPreviewSha]) {
+    const r = await verifyPublicHttpParity({
+      previewUrl: 'https://jusspay-public-qa.example.workers.dev', sha256, expectedPreviewSha,
+      fetchImpl: mockFetch({mutate(row) {
+        if (row.host !== 'jusspay-public-qa.example.workers.dev' || row.path !== '/' || row.method !== 'GET' || commit === null) return row;
+        return {...row,headers:{...row.headers,'x-jusspay-public-commit':commit}};
+      }})
+    });
+    assert.deepEqual(r, commit === expectedPreviewSha ? {ok:true,reason:null} : {ok:false,reason:'preview_commit_mismatch'});
+  }
+});
+
+test('exact staging parity refuses invalid SHA or non-QA worker before fetching', async () => {
+  const never = async () => assert.fail('must not fetch');
+  assert.deepEqual(await verifyPublicHttpParity({
+    previewUrl:'https://jusspay-public-qa.example.workers.dev', sha256, expectedPreviewSha:'main', fetchImpl:never
+  }), {ok:false,reason:'preview_commit_invalid'});
+  assert.deepEqual(await verifyPublicHttpParity({
+    previewUrl:'https://other-worker.example.workers.dev', sha256, expectedPreviewSha:'a'.repeat(40), fetchImpl:never
+  }), {ok:false,reason:'preview_url_required'});
+});

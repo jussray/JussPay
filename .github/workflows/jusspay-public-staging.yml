@@ -78,7 +78,7 @@ jobs:
           test -n "$CLOUDFLARE_API_TOKEN"
           [[ "$CLOUDFLARE_ACCOUNT_ID" =~ ^[a-f0-9]{32}$ ]]
           [[ "$JUSSPAY_PUBLIC_PREVIEW_URL" =~ ^https://jusspay-public-qa\.[a-z0-9-]+\.workers\.dev/?$ ]]
-          "$RUNNER_TEMP/jusspay-qa-cli/node_modules/.bin/wrangler" deploy --config site/wrangler.staging.jsonc --name jusspay-public-qa | tee "$RUNNER_TEMP/jusspay-qa-deploy.log"
+          "$RUNNER_TEMP/jusspay-qa-cli/node_modules/.bin/wrangler" deploy --config site/wrangler.staging.jsonc --name jusspay-public-qa --var "PUBLIC_RELEASE_SHA:$GITHUB_SHA" | tee "$RUNNER_TEMP/jusspay-qa-deploy.log"
           node --input-type=module -e '
             import {readFileSync} from "node:fs";
             const expected = new URL(process.env.JUSSPAY_PUBLIC_PREVIEW_URL).origin;
@@ -91,4 +91,5 @@ jobs:
       - name: Check anonymous staging parity without credentials
         env:
           JUSSPAY_PUBLIC_PREVIEW_URL: ${{ vars.JUSSPAY_PUBLIC_PREVIEW_URL }}
+          JUSSPAY_EXPECTED_PREVIEW_SHA: ${{ github.sha }}
         run: node scripts/verify-public-http-parity.mjs
