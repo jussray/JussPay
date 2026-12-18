@@ -1,0 +1,108 @@
+name: Prepare JussPay public Worker version (no traffic)
+
+on:
+  workflow_dispatch:
+    inputs:
+      expected_sha:
+        description: Exact reviewed main commit to package, without deploying
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: jusspay-public-version
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    if: github.repository == 'jussray/JussPay' && github.ref == 'refs/heads/main' && github.actor == 'jussray' && github.triggering_actor == 'jussray'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    environment:
+      name: jusspay-public-version-preparation
+      deployment: false
+    env:
+      EXPECTED_SHA: ${{ inputs.expected_sha }}
+      WRANGLER_SEND_METRICS: 'false'
+    steps:
+      - name: Bind the exact reviewed dispatch
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$EXPECTED_SHA" =~ ^[a-f0-9]{40}$ && "$EXPECTED_SHA" == "$GITHUB_SHA" ]]
+      - name: Check out exact main
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Set up Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Test reviewed source and the version-preparation boundary
+        run: |
+          npm run check
+          npm test
+      - name: Install pinned Wrangler
+        run: npm install --prefix "$RUNNER_TEMP/jusspay-public-cli" --ignore-scripts --no-save --no-audit --no-fund wrangler@4.171.0
+      - name: Prepare and dry-run only the public Worker
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          import { readFileSync, writeFileSync } from 'node:fs';
+          const config = JSON.parse(readFileSync('site/wrangler.jsonc', 'utf8'));
+          assert.deepEqual(Object.keys(config).sort(),
+            ['assets', 'compatibility_date', 'main', 'name', 'preview_urls', 'services', 'workers_dev']);
+          assert.equal(config.name, 'jusspay-public');
+          assert.equal(config.main, './worker.mjs');
+          assert.equal(config.workers_dev, false);
+          assert.equal(config.preview_urls, false);
+          assert.deepEqual(config.assets, {directory:'./public', binding:'ASSETS', run_worker_first:true});
+          assert.deepEqual(config.services, [{binding:'AUTH', service:'jusspay-auth'}]);
+          config.vars = {PUBLIC_RELEASE_SHA: process.env.EXPECTED_SHA};
+          writeFileSync('site/.version-preparation.wrangler.jsonc', JSON.stringify(config) + '\n', {flag:'wx'});
+          NODE
+          "$RUNNER_TEMP/jusspay-public-cli/node_modules/.bin/wrangler" deploy --dry-run --config site/.version-preparation.wrangler.jsonc --name jusspay-public --outdir "$RUNNER_TEMP/jusspay-public-bundle"
+      - name: Require exact current main before upload
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$(git rev-parse HEAD)" == "$EXPECTED_SHA" ]]
+          current="$(git ls-remote origin refs/heads/main | cut -f1)"
+          [[ "$current" == "$EXPECTED_SHA" ]]
+      - name: Upload a version without shifting any traffic
+        shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.JUSSPAY_PUBLIC_VERSION_UPLOAD_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.JUSSPAY_PUBLIC_VERSION_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          [[ -n "$CLOUDFLARE_API_TOKEN" && "$CLOUDFLARE_ACCOUNT_ID" =~ ^[a-f0-9]{32}$ ]]
+          export WRANGLER_OUTPUT_FILE_PATH
+          WRANGLER_OUTPUT_FILE_PATH="$(mktemp)"
+          "$RUNNER_TEMP/jusspay-public-cli/node_modules/.bin/wrangler" versions upload --config site/.version-preparation.wrangler.jsonc --name jusspay-public
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          import { readFileSync, writeFileSync } from 'node:fs';
+          const records = readFileSync(process.env.WRANGLER_OUTPUT_FILE_PATH, 'utf8').trim().split('\n').map(line => JSON.parse(line));
+          const uploads = records.filter(row => row.type === 'version-upload');
+          assert.equal(uploads.length, 1);
+          const [{worker_name: service, version_id: versionId}] = uploads;
+          assert.equal(service, 'jusspay-public');
+          assert.match(versionId, /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i);
+          writeFileSync(process.env.RUNNER_TEMP + '/public-version-receipt.json',
+            JSON.stringify({schema:'jusspay/public-version-upload@v1', service, versionId,
+              commit:process.env.EXPECTED_SHA, trafficPromotionRequested:false}, null, 2)+'\n',
+            {flag:'wx'});
+          NODE
+      - name: Retain version upload receipt, not a deployment receipt
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: jusspay-public-version-prepare-${{ github.sha }}
+          path: ${{ runner.temp }}/public-version-receipt.json
+          if-no-files-found: error
+          retention-days: 14
