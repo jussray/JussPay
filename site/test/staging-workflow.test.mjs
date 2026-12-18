@@ -30,3 +30,10 @@ test('build and parity steps have no cloud token; only staging deployment uses i
   assert.match(parity,/node scripts\/verify-public-http-parity\.mjs/);
   assert.doesNotMatch(build+parity,/CLOUDFLARE_API_TOKEN|secrets\.|--preview-sign-in/);
 });
+
+test('protected staging stamps and reads the same immutable commit',()=>{
+  const deploy=between('Deploy only the anonymous QA Worker','Check anonymous staging parity without credentials');
+  assert.match(deploy,/--var "PUBLIC_RELEASE_SHA:\$GITHUB_SHA"/);
+  const parity=source.split('      - name: Check anonymous staging parity without credentials')[1];
+  assert.match(parity,/JUSSPAY_EXPECTED_PREVIEW_SHA: \$\{\{ github\.sha \}\}/);
+});

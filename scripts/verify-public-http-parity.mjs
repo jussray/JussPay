@@ -5,6 +5,7 @@ import {resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {FULL_SCENE_CSS} from '../site/scenery-fit.mjs';
 import {PRODUCTION_RESPONSIVE_CSS} from '../site/responsive-polish.mjs';
+import {COMMIT_HEADER,isCommit} from '../site/public-release-witness.mjs';
 
 const PRODUCTION='https://jusspay.jussco.company';
 const cases=[
@@ -51,9 +52,14 @@ function stripReviewedResponsivePolish(html){
   return html.slice(0,at)+html.slice(at+PRODUCTION_RESPONSIVE_CSS.length);
 }
 
-export async function verifyPublicHttpParity({previewUrl,sha256,productionSnapshot,fetchImpl=fetch}={}){
+export async function verifyPublicHttpParity({previewUrl,sha256,productionSnapshot,expectedPreviewSha,fetchImpl=fetch}={}){
   const preview=safePreview(previewUrl);
   if(!preview)return{ok:false,reason:'preview_url_required'};
+  if(expectedPreviewSha!==undefined){
+    if(!isCommit(expectedPreviewSha))return{ok:false,reason:'preview_commit_invalid'};
+    if(!/^jusspay-public-qa\.[a-z0-9-]+\.workers\.dev$/.test(new URL(preview).hostname))
+      return{ok:false,reason:'preview_url_required'};
+  }
   if(!/^[0-9a-f]{64}$/.test(sha256||''))return{ok:false,reason:'source_digest_invalid'};
   if(productionSnapshot!==undefined&&!validProductionSnapshot(productionSnapshot,sha256))return{ok:false,reason:'production_snapshot_invalid'};
   try{
@@ -71,6 +77,8 @@ export async function verifyPublicHttpParity({previewUrl,sha256,productionSnapsh
           return{ok:false,reason:'response_headers_mismatch'};
         if(c.status===404&&(cache!=='no-store'||r.headers.get('x-content-type-options')!=='nosniff'))return{ok:false,reason:'response_headers_mismatch'};
         if(c.path==='/'&&c.method==='GET'){
+          if(origin===preview&&expectedPreviewSha!==undefined&&r.headers.get(COMMIT_HEADER)!==expectedPreviewSha)
+            return{ok:false,reason:'preview_commit_mismatch'};
           const html=await r.text();
           let normalized=origin===preview?stripReviewedStyle(html):html;
           if(origin===preview&&productionSnapshot)normalized=stripReviewedResponsivePolish(normalized);
@@ -96,7 +104,8 @@ if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
     if(!validProductionSnapshot(productionSnapshot,manifest.sha256))throw Error('invalid production witness');
   }
   catch{console.error('Public rollout blocked: production source lock unavailable');process.exit(1);}
-  verifyPublicHttpParity({previewUrl:process.env.JUSSPAY_PUBLIC_PREVIEW_URL,sha256:manifest.sha256,productionSnapshot})
+  verifyPublicHttpParity({previewUrl:process.env.JUSSPAY_PUBLIC_PREVIEW_URL,sha256:manifest.sha256,productionSnapshot,
+    expectedPreviewSha:process.env.JUSSPAY_EXPECTED_PREVIEW_SHA??''})
     .then(x=>{
       if(!x.ok){console.error('Public rollout blocked: '+x.reason);process.exitCode=1;}
       else console.log('Public HTTP parity verified against production using anonymous requests.');

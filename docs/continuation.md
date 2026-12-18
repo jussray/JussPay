@@ -130,3 +130,9 @@ Six existing landing controls route through a dedicated navigation module when S
 
 - Tested against JussPay main `ee1b8a79774626f9204ac30311d67704235ce5dc`. A mocked same-price Stripe session with unrelated metadata was accepted before the fix. The server now rejects a response whose metadata does not match the account, verified user, analysis, offer, SKU and attempt sent in that request.
 - Local regression coverage uses mocked Stripe responses. Hosted exact-head checks, independent review, an isolated sandbox deployment and an actual test-mode transaction are separate pending proof. No production payments, credentials, origins, routes or Cloudflare bindings were changed.
+
+## 2026-12-17: exact-source identity for anonymous public QA (candidate)
+
+- Source baseline: `ee1b8a79774626f9204ac30311d67704235ce5dc`. The existing QA check could accept a preview with matching HTML from a stale commit. The protected workflow now stamps only the isolated staging Worker and the parity CLI requires its matching commit stamp from the anonymous GET response. Missing or stale stamps and incorrect QA origins fail closed.
+- Two new regression groups failed on the baseline. The candidate passed `npm run check` and 553 tests, none skipped. This is not a hosted or production checkout receipt.
+- Scope: public QA only, separate from WooCommerce and core checkout. No service bindings, flags, payment settings, or host routes changed. Rollback is a reviewed reversal of this source-only candidate. Next: independent review, exact hosted checks, and authorized QA deployment with runtime verification.
