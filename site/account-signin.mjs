@@ -15,7 +15,12 @@ export function accountSigninConfig(env) {
   } catch { return null; }
 }
 
-const HTML = `<!doctype html>
+export function accountRegistrationEnabled(env, config = accountSigninConfig(env)) {
+  return Boolean(config) && env.SITE_PUBLIC_NAV_ENABLED === 'true' &&
+    env.SITE_ACCOUNT_ACCESS_ENABLED !== 'true' && env.SITE_ACCOUNT_REGISTRATION_ENABLED === 'true';
+}
+
+const accountHtml = registrationEnabled => `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>JussPay | Sign in</title><style>
 :root{color-scheme:dark;font:16px/1.55 system-ui;background:#071c18;color:#f5f2e8}
@@ -38,6 +43,7 @@ button:disabled{opacity:.55;cursor:not-allowed}
 <label>Password<input name="password" type="password" required autocomplete="current-password"></label>
 <button id="signin" type="submit" disabled>Sign in</button>
 </form><p><a href="/account/reset">Forgot password?</a></p>
+${registrationEnabled ? '<p><a href="/create-account">Create account</a></p>' : ''}
 <div id="social" hidden><button id="google" type="button" hidden disabled>Sign in with Google</button>
 <button id="apple" type="button" hidden disabled>Sign in with Apple</button></div></section>
 <section id="account" hidden><h2>Verified account</h2><p id="role"></p>
@@ -178,6 +184,6 @@ export function serveAccountSignin(request,env,baseHeaders) {
   let body;
   if(path==='/account/config'){body=JSON.stringify(config);headers.set('content-type','application/json');}
   else if(path==='/account.js'){body=SCRIPT;headers.set('content-type','text/javascript; charset=utf-8');}
-  else{body=HTML;headers.set('content-type','text/html; charset=utf-8');}
+  else{body=accountHtml(accountRegistrationEnabled(env,config));headers.set('content-type','text/html; charset=utf-8');}
   return new Response(request.method==='HEAD'?null:body,{headers});
 }
