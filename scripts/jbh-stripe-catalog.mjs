@@ -29,7 +29,7 @@ export function reconcile(catalog, exported, reviewed = {}, live) {
     if (candidates.length !== 1) return {...row, status:'conflict', reason:'multiple_candidates'};
     const p = candidates[0];
     const result = {...row, priceId:p.id};
-    if (tags(p).some(t => t !== sku) || p.active !== true || p.livemode !== live || p.type !== 'one_time' || p.currency !== item.currency || p.unit_amount !== item.unitAmount || !productPattern.test(p.product || '') || (binding && (p.id !== binding.priceId || p.product !== binding.productId))) return {...result, status:'conflict', reason:'price_or_identity_mismatch'};
+    if (tags(p).some(t => t !== sku) || p.active !== true || p.livemode !== live || p.type !== 'one_time' || p.billing_scheme !== 'per_unit' || p.custom_unit_amount || p.transform_quantity || p.currency !== item.currency || p.unit_amount !== item.unitAmount || !productPattern.test(p.product || '') || (binding && (p.id !== binding.priceId || p.product !== binding.productId))) return {...result, status:'conflict', reason:'price_or_identity_mismatch'};
     return {...result, status:p.lookup_key === sku && p.metadata?.jbh_sku === sku ? 'matched' : 'needs_tagging'};
   });
   for (const row of rows) {
