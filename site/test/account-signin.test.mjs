@@ -94,3 +94,21 @@ test('social providers are independently opted in and use the same protected acc
   assert.equal((await worker.fetch(request('/account/session'),enabled)).status,401);
   assert.equal((await worker.fetch(request('/api/account/checkout',{method:'POST'}),enabled)).status,503);
 });
+
+test('sign-in offers a reciprocal create-account link only when enrollment works', async () => {
+  const allowed = {...config, SITE_PUBLIC_NAV_ENABLED:'true', SITE_ACCOUNT_REGISTRATION_ENABLED:'true'};
+  const signIn = await worker.fetch(request('/account'), allowed);
+  assert.equal(signIn.status, 200);
+  assert.match(await signIn.text(), /href="\/create-account">Create account<\/a>/);
+  const signUp = await worker.fetch(request('/create-account'), allowed);
+  assert.equal(signUp.status, 200);
+  assert.match(await signUp.text(), /href="\/sign-in"/);
+  for (const env of [
+    {...allowed, SITE_PUBLIC_NAV_ENABLED:'false'},
+    {...allowed, SITE_ACCOUNT_REGISTRATION_ENABLED:'false'},
+    {...allowed, SITE_ACCOUNT_ACCESS_ENABLED:'true'},
+  ]) {
+    const response = await worker.fetch(request('/account'), env);
+    assert.doesNotMatch(await response.text(), /href="\/create-account"/);
+  }
+});

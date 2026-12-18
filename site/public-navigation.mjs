@@ -1,4 +1,4 @@
-import {accountSigninConfig} from './account-signin.mjs';
+import {accountRegistrationEnabled,accountSigninConfig} from './account-signin.mjs';
 export const publicNavigationEnabled=env=>env.SITE_PUBLIC_NAV_ENABLED==='true';
 export const NAV_FRAGMENT='<script src="/public-nav.js" defer></script>';
 const NAV_SCRIPT=String.raw`'use strict';
@@ -80,7 +80,7 @@ export function servePublicNavigation(request,env,baseHeaders){
   }
   return response(page('Sign in','Temporarily unavailable','The verified identity provider is not configured. No account access is granted.','<a href="/support">Support</a>'),503);
  }
- if(!config||env.SITE_ACCOUNT_ACCESS_ENABLED==='true'||env.SITE_ACCOUNT_REGISTRATION_ENABLED!=='true'){
+ if(!accountRegistrationEnabled(env,config)){
   if(path==='/create-account')return response(page('Create account','Registration unavailable','Verified account registration is not currently configured.','<a href="/sign-in">Sign in</a> · <a href="/support">Support</a>'),503);
   return response('Registration unavailable',503,'text/plain; charset=utf-8');
  }
