@@ -76,6 +76,15 @@ export default {
       headers.set('content-security-policy',"default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self'"+(config?' '+config.url:'')+"; form-action 'none'; base-uri 'none'; frame-ancestors 'none'");
       return new Response(request.method==='HEAD'?null:asset.body,{status:asset.status,headers});
     }
+    if (path === '/llms.txt' || path === '/sitemap.xml') {
+      if (request.method !== 'GET' && request.method !== 'HEAD')
+        return new Response(null, { status: 405, headers: { allow: 'GET, HEAD' } });
+      const asset = await env.ASSETS.fetch(new Request(new URL(path, request.url), { method: 'GET' }));
+      const headers = new Headers(asset.headers);
+      for (const [key, value] of Object.entries(HEADERS)) headers.set(key, value);
+      headers.set('content-type', path === '/llms.txt' ? 'text/plain; charset=utf-8' : 'application/xml; charset=utf-8');
+      return new Response(request.method === 'HEAD' ? null : asset.body, { status: asset.status, headers });
+    }
     if (path !== '/' && path !== '/index.html')
       return new Response('Not Found', { status: 404, headers: HEADERS });
     if (request.method !== 'GET' && request.method !== 'HEAD')
