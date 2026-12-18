@@ -14,7 +14,14 @@ function fixture(patch={},acct={id:account,charges_enabled:true}){
  const env={STRIPE_LIVE:'false',TW_SANDBOX_CHECKOUT_ENABLED:'true',TW_SANDBOX_CHECKOUT_SERVICE_KEY:key,
    TW_SANDBOX_STRIPE_KEY:'rk_test_fixture',TW_STRIPE_API_VERSION:'fixture',
    TW_DEEP_DIVE_SANDBOX_RETURN_ORIGIN:deepDiveOrigin,
-   STRIPE_FETCH:async(url,init)=>{calls.push({path:new URL(url).pathname,...init});return Response.json(calls.at(-1).path==='/v1/account'?acct:{...session,...patch});}};
+   STRIPE_FETCH:async(url,init)=>{
+    const path=new URL(url).pathname;
+    calls.push({path,...init});
+    if(path==='/v1/account')return Response.json(acct);
+    const metadata=Object.fromEntries([...init.body].filter(([k])=>k.startsWith('metadata[')).map(([k,v])=>[k.slice(9,-1),v]));
+    return Response.json({...session,metadata,...patch});
+   }};
+
  const request=(body=claim,auth=key)=>new Request('https://pay.example/truthweaver/sandbox/checkout',{method:'POST',
    headers:{'x-tw-sandbox-checkout-key':auth,'content-type':'application/json'},body:JSON.stringify(body)});
  return {env,request,calls};
@@ -106,4 +113,17 @@ test('Deep Dive rejects missing, live, or lookalike return origins before contac
   assert.equal((await r.json()).error,'sandbox_return_origin_unavailable');
  }
  assert.equal(h.calls.length,0);
+});
+
+test('sandbox never returns a Stripe URL for missing or mismatched current-claim metadata',async()=>{
+ const expected={...claim,sku:'TW-SNAPSHOT-ONE',stripeAccount:account};
+ for(const metadata of [undefined,...Object.keys(expected).flatMap(key=>{
+   const missing={...expected};delete missing[key];
+   return [missing,{...expected,[key]:'wrong'}];
+ })]){
+  const h=fixture({metadata});
+  const result=await worker.fetch(h.request(),h.env);
+  assert.equal(result.status,502);
+  assert.deepEqual(await result.json(),{error:'sandbox_session_unverified'});
+ }
 });
