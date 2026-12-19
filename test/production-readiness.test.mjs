@@ -173,3 +173,26 @@ test('REST v1 requires an unambiguous route to the billing Worker, not the site 
     assert.equal(report.liveChargingVerified,false);
   }
 });
+
+test('configured marker must equal the exact intended release when pinned', () => {
+  const observed = 'a'.repeat(40);
+  const expected = 'b'.repeat(40);
+  const good = auditJussPayProduction(complete(), {expectedReleaseSha: observed});
+  assert.equal(good.releaseShaMatch, true);
+  assert.equal(good.configurationReady, true);
+  const mismatch = auditJussPayProduction(complete(), {expectedReleaseSha: expected});
+  assert.equal(mismatch.releaseShaMatch, false);
+  assert.ok(mismatch.blockers.includes('release_sha_mismatch'));
+  for (const key of ['configurationReady','subscriptionConfigurationReady','beautyConfigurationReady','fcrConfigurationReady']) {
+    assert.equal(mismatch[key], false, key);
+  }
+  assert.equal(mismatch.liveChargingVerified, false);
+  const missing = complete();
+  missing.core = missing.core.filter(b => b.name !== 'RELEASE_SHA');
+  assert.equal(auditJussPayProduction(missing, {expectedReleaseSha: observed}).releaseShaMatch, false);
+  const duplicate = complete();
+  duplicate.core.push(text('RELEASE_SHA', observed));
+  assert.equal(auditJussPayProduction(duplicate, {expectedReleaseSha: observed}).releaseShaMatch, false);
+  assert.equal(auditJussPayProduction(complete()).releaseShaMatch, null);
+  assert.throws(() => auditJussPayProduction(complete(), {expectedReleaseSha: 'main'}), /exact expected release SHA/i);
+});

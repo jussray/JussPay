@@ -41,7 +41,15 @@ const fcrCatalogChecks=list=>{
     return {productMapped,catalogParsed:true,catalogPresent,entitlementMatches,offerEligible};
   }catch{return {productMapped,catalogParsed:false,catalogPresent:false,entitlementMatches:false,offerEligible:false};}
 };
-export function auditJussPayProduction(input={}){
+const EXACT_SHA = /^[a-f0-9]{40}$/;
+function validateExpectedReleaseSha(sha) {
+  if (sha !== undefined && (typeof sha !== 'string' || !EXACT_SHA.test(sha))) {
+    throw Error('An exact expected release SHA is required');
+  }
+}
+
+export function auditJussPayProduction(input={}, {expectedReleaseSha}={}){
+  validateExpectedReleaseSha(expectedReleaseSha);
   const {core=[],site=[],auth=[],receiver=[],storefront=[],routes=[],deployed={}}=input;
   const checks={};
   const add=(id,pass)=>{checks[id]=Boolean(pass);};
@@ -61,6 +69,8 @@ export function auditJussPayProduction(input={}){
   add('release_sha_missing',has(core,'RELEASE_SHA','plain_text')&&core.some(b=>b.name==='RELEASE_SHA'&&/^[a-f0-9]{40}$/i.test(b.text||'')));
   add('site_auth_service_missing',svc(site,'AUTH','jusspay-auth'));
   add('auth_provider_binding_missing',(has(auth,'PROMPTOS_GOOGLE_CLIENT_ID','plain_text')&&auth.some(b=>b.name==='PROMPTOS_GOOGLE_CLIENT_ID'&&b.text?.length>0))||(has(auth,'SUPABASE_URL','plain_text')&&cred(auth,'SUPABASE_API_KEY')));
+  const releaseShaMatch=expectedReleaseSha===undefined?null:has(core,'RELEASE_SHA','plain_text',expectedReleaseSha);
+  if(releaseShaMatch!==null)add('release_sha_mismatch',releaseShaMatch);
   add('subscription_mode_disabled',flag(core,'STRIPE_LIVE'));
   add('subscription_checkout_disabled',flag(core,'PAYMENTS_ENABLED'));
   add('subscription_catalog_empty',recurringApproved(core));
@@ -112,17 +122,18 @@ export function auditJussPayProduction(input={}){
   const blockers=Object.entries(checks).filter(([,ok])=>!ok).map(([id])=>id);
   const subscriptionDependencies=new Set([
     'public_worker_deployed','payment_worker_deployed','auth_worker_deployed',
-    'public_route_misconfigured','release_sha_missing',
+    'public_route_misconfigured','release_sha_missing','release_sha_mismatch',
     'core_auth_service_missing','core_billing_store_missing','auth_provider_binding_missing','site_auth_service_missing',
     ...['health','webhook','portal','entitlements','version','catalog','checkout','offer'].map(path=>'api_route_'+path+'_misconfigured')
   ]);
   const subscriptionConfigurationReady=!Object.entries(checks).some(([id,ok])=>!ok&&(id.startsWith('subscription_')||subscriptionDependencies.has(id)));
-  const beautyConfigurationReady=!Object.entries(checks).some(([id,ok])=>!ok&&(/^(beauty_|private_receiver_|storefront_)/.test(id)));
+  const beautyConfigurationReady=releaseShaMatch!==false&&!Object.entries(checks).some(([id,ok])=>!ok&&(/^(beauty_|private_receiver_|storefront_)/.test(id)));
   const fcrConfigurationReady=!Object.entries(checks).some(([id,ok])=>!ok&&
     (id.startsWith('fcr_entitlement_')||id.startsWith('subscription_')||subscriptionDependencies.has(id)));
-  return {schema:'jusspay/production-readiness@v1',readOnly:true,configurationReady:blockers.length===0,restV1RouteConfigured:checks.api_route_v1_misconfigured,subscriptionConfigurationReady,beautyConfigurationReady,fcrConfigurationReady,checks,blockers,billingStatusVerified:false,providerVerified:false,customerCheckoutVerified:false,supplierHandoffVerified:false,effectiveAuthorityVerified:false,taxPolicyVerified:false,liveChargingVerified:false};
+  return {schema:'jusspay/production-readiness@v1',readOnly:true,releaseShaMatch,configurationReady:blockers.length===0,restV1RouteConfigured:checks.api_route_v1_misconfigured,subscriptionConfigurationReady,beautyConfigurationReady,fcrConfigurationReady,checks,blockers,billingStatusVerified:false,providerVerified:false,customerCheckoutVerified:false,supplierHandoffVerified:false,effectiveAuthorityVerified:false,taxPolicyVerified:false,liveChargingVerified:false};
 }
-export async function fetchJussPayProduction({accountId,zoneId,token,fetchImpl=fetch}){
+export async function fetchJussPayProduction({accountId,zoneId,token,expectedReleaseSha,fetchImpl=fetch}){
+  validateExpectedReleaseSha(expectedReleaseSha);
   if(!/^[a-f0-9]{32}$/i.test(accountId||'')||!/^[a-f0-9]{32}$/i.test(zoneId||'')||!token)throw Error('Missing read-only Cloudflare credentials and IDs');
   async function get(path){const r=await fetchImpl('https://api.cloudflare.com/client/v4'+path,{headers:{authorization:'Bearer '+token},redirect:'error',signal:AbortSignal.timeout(15000)});if(!r.ok)throw Error('Cloudflare read returned HTTP '+r.status);const j=await r.json();if(j.success!==true)throw Error('Cloudflare read rejected');return j.result;}
   const base='/accounts/'+accountId+'/workers/scripts/';
@@ -136,11 +147,11 @@ export async function fetchJussPayProduction({accountId,zoneId,token,fetchImpl=f
   }));
   for(const r of workerResults){state[r.key]=r.bindings;state.deployed[r.name]=r.present;}
   try{state.routes=await get('/zones/'+zoneId+'/workers/routes');}catch{state.routes=[];}
-  return {...auditJussPayProduction(state),bindingEvidence:'serving-version',
+  return {...auditJussPayProduction(state,{expectedReleaseSha}),bindingEvidence:'serving-version',
     servingWorkers:Object.fromEntries(workerResults.map(({name,serving})=>[name,serving]))};
 }
 if(process.argv[1] && import.meta.url === new URL('file://'+process.argv[1]).href){
-  fetchJussPayProduction({accountId:process.env.CF_ACCOUNT_ID,zoneId:process.env.CF_ZONE_ID,token:process.env.CF_READ_TOKEN})
+  fetchJussPayProduction({accountId:process.env.CF_ACCOUNT_ID,zoneId:process.env.CF_ZONE_ID,token:process.env.CF_READ_TOKEN,expectedReleaseSha:process.env.EXPECTED_RELEASE_SHA??process.env.GITHUB_SHA??''})
     .then(report=>{console.log(JSON.stringify(report,null,2));if(!report.configurationReady)process.exitCode=1;})
     .catch(()=>{console.error('Read-only production verification failed; no settings changed.');process.exitCode=1;});
 }
