@@ -155,8 +155,8 @@ test('portfolio offers require an account and approved mapped terms, with storef
   assert.deepEqual(s.calls,[]);
 });
 
-test('live introductory pricing remains unavailable when the live flag is off',async()=>{
- const s=scenario({live:true,liveIntroEnabled:false});
+test('live introductory pricing remains unavailable even when the live flag is on',async()=>{
+ const s=scenario({live:true,liveIntroEnabled:true});
  const offer=await worker.fetch(new Request('https://billing.example/offer?product=promptos',{
    headers:{authorization:'Bearer person-a'}
  }),s.env);
