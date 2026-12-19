@@ -98,6 +98,33 @@ test('JussPay production Worker Previews are isolated and incapable of taking re
   assert.equal(runtime.vars.JBH_LIVE_CHARGES_APPROVED, 'false');
 });
 
+test('JussPay previews enable persisted full-sample logs, traces, and issue detection without changing production settings', () => {
+  const runtime = JSON.parse(productionConfig);
+  const observability = runtime.previews.observability;
+  assert.deepEqual(observability, {
+    enabled: true,
+    head_sampling_rate: 1,
+    logs: {
+      enabled: true,
+      head_sampling_rate: 1,
+      invocation_logs: true,
+      persist: true,
+    },
+    traces: {
+      enabled: true,
+      head_sampling_rate: 1,
+      persist: true,
+    },
+    issues: { enabled: true },
+  });
+  assert.equal(Object.hasOwn(runtime, 'observability'), false,
+    'Preview-only observability must not silently change production telemetry');
+  assert.equal(runtime.vars.STRIPE_LIVE, 'false');
+  assert.equal(runtime.vars.PAYMENTS_ENABLED, 'false');
+  assert.equal(runtime.previews.vars.STRIPE_LIVE, 'false');
+  assert.equal(runtime.previews.vars.PAYMENTS_ENABLED, 'false');
+});
+
 test('production may call only the existing private receipt Worker through a service binding', () => {
   const runtime = JSON.parse(productionConfig);
   assert.deepEqual(runtime.services.find(s => s.binding === 'JBH_PRIVATE_WORKER'),
