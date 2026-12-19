@@ -69,7 +69,7 @@ test('standard PromptOS site billing exposes recurring terms without an introduc
   Object.assign(env, {
     STRIPE_LIVE: 'true',
     STRIPE_SECRET_KEY: 'sk_live_FIXTURE',
-    LIVE_INTRODUCTORY_OFFERS_ENABLED: 'false',
+    LIVE_INTRODUCTORY_OFFERS_ENABLED: 'true',
     PAYMENTS_ENABLED: 'true',
     APPROVED_REFUND_POLICY: 'account_hold',
     APPROVED_PLANS: JSON.stringify({promptos: standardPlan}),
