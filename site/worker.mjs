@@ -1,3 +1,4 @@
+import {servePayoutCheck} from './payout-route.mjs';
 import {handleBilling,publicAuthConfig,accessMode,accessAuthorization} from './billing.mjs';
 import {FULL_SCENE_CSS} from './scenery-fit.mjs';
 import {PRODUCTION_RESPONSIVE_CSS} from './responsive-polish.mjs';
@@ -52,24 +53,8 @@ async function accessAccount(request,env){
 export default {
   async fetch(request, env) {
     const path = new URL(request.url).pathname;
-    if(path==='/payout-check'||path==='/payout-check.js'){
-      const headers=new Headers({
-        ...HEADERS,
-        'cache-control':'no-store',
-        'x-robots-tag':'noindex',
-        'content-security-policy':"default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'",
-      });
-      if(!['GET','HEAD'].includes(request.method)){
-        headers.set('allow','GET, HEAD');
-        return new Response(null,{status:405,headers});
-      }
-      const script=path.endsWith('.js');
-      const assetPath=script?'/payout-check.mjs':'/payout-check-screen.data';
-      const asset=await env.ASSETS.fetch(new Request(new URL(assetPath,request.url),{method:'GET'}));
-      if(!asset.ok)return new Response(null,{status:asset.status===404?404:503,headers});
-      headers.set('content-type',script?'text/javascript; charset=utf-8':'text/html; charset=utf-8');
-      return new Response(request.method==='HEAD'?null:asset.body,{headers});
-    }
+    // Only the two calculator paths ever access this route’s asset binding.
+    if(path==='/payout-check'||path==='/payout-check.js')return servePayoutCheck(request,env.ASSETS);
     const navigation=servePublicNavigation(request,env,HEADERS);
     if(navigation)return navigation;
     if(path==='/account/session')return accountSession(request,env);
