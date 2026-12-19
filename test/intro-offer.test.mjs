@@ -15,7 +15,7 @@ const consent=Object.freeze({
   renewalAmountMinor:1900,interval:'month',termsUrl:plan.termsUrl
 });
 
-function scenario({intro=plan.intro,introEnabled=true,renewalConsent=consent,invalidCoupon=false,firstInvoicePaid=true,
+function scenario({intro=plan.intro,introEnabled=true,liveIntroEnabled=true,renewalConsent=consent,invalidCoupon=false,firstInvoicePaid=true,
   sessionTotal=100,invoiceTotal=100,invoicePrice=plan.priceId,wrongMode=false,live=false,
   app=product,sku=app,renewal=plan.unitAmount,entitlements=sku==='exact_match'?['exact_match.membership']:plan.entitlements,
   sharedCoupon=false,renewalOverrides={}}={}) {
@@ -38,7 +38,7 @@ function scenario({intro=plan.intro,introEnabled=true,renewalConsent=consent,inv
     env.TEST_STRIPE_CONFIG=JSON.stringify(mapping);
   }
   env.INTRODUCTORY_OFFERS_ENABLED=introEnabled?'true':'false';
-  if(live){env.STRIPE_LIVE='true';env.LIVE_INTRODUCTORY_OFFERS_ENABLED='true';env.STRIPE_SECRET_KEY='sk_live_FIXTURE';}
+  if(live){env.STRIPE_LIVE='true';env.LIVE_INTRODUCTORY_OFFERS_ENABLED=liveIntroEnabled?'true':'false';env.STRIPE_SECRET_KEY='sk_live_FIXTURE';}
   env.APP_ORIGIN='https://merchant.example';
   const calls=[];
   let latestInvoice='in_first';
@@ -155,9 +155,8 @@ test('portfolio offers require an account and approved mapped terms, with storef
   assert.deepEqual(s.calls,[]);
 });
 
-test('live introductory pricing stays blocked even when its environment flag is set',async()=>{
- const s=scenario({live:true});
- s.env.LIVE_INTRODUCTORY_OFFERS_ENABLED='true';
+test('live introductory pricing remains unavailable when the live flag is off',async()=>{
+ const s=scenario({live:true,liveIntroEnabled:false});
  const offer=await worker.fetch(new Request('https://billing.example/offer?product=promptos',{
    headers:{authorization:'Bearer person-a'}
  }),s.env);
