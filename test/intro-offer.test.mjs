@@ -110,7 +110,7 @@ test('optional introductory contract must be exact, approved and first USD $1',(
 for(const [app,renewal] of Object.entries({chief:2900,thinktank:2100,sol:1600,fcr:3300})){
   test(`${app} standard recurring offer grants only its own paid entitlement`,async()=>{
     const entitlements=[`${app}.fixture_access`];
-    const s=scenario({app,renewal,entitlements,live:true,intro:null,introEnabled:false,
+    const s=scenario({app,renewal,entitlements,live:true,liveIntroEnabled:false,intro:null,introEnabled:false,
       sessionTotal:renewal,invoiceTotal:renewal});
     const offer=await worker.fetch(new Request(`https://billing.example/offer?product=${app}`,{headers:{authorization:'Bearer person-a'}}),s.env);
     assert.equal(offer.status,200);
@@ -169,7 +169,7 @@ test('live introductory pricing remains unavailable even when the live flag is o
 });
 
 test('Sites billing serves standard recurring terms without a live introductory offer',async()=>{
- const s=scenario({live:true,intro:null,introEnabled:false,sessionTotal:1900,invoiceTotal:1900});
+ const s=scenario({live:true,liveIntroEnabled:false,intro:null,introEnabled:false,sessionTotal:1900,invoiceTotal:1900});
  const key='k'.repeat(48), subject='sites-fixture';
  Object.assign(s.env,{PROMPTOS_SITE_BILLING_KEY:key,PROMPTOS_SITE_BILLING_ENABLED:'true',PROMPTOS_SITE_BILLING_ORIGIN:'https://promptos.foundercontrolroom.org'});
  const request=(operation,auth=key,extra={})=>worker.fetch(new Request('https://billing.example/v1/promptos/'+operation,{method:'POST',headers:{authorization:'Bearer '+auth},body:JSON.stringify({product:'promptos',subject,...extra})}),s.env);
@@ -188,7 +188,7 @@ test('Sites billing serves standard recurring terms without a live introductory 
 
 test('Chief Sites uses its own credential, billable entitlement and return path',async()=>{
  const subject='fixture-chief';
- const s=scenario({app:'chief',live:true,renewal:2900,entitlements:['chief.subscription'],intro:null,introEnabled:false,sessionTotal:2900,invoiceTotal:2900});
+ const s=scenario({app:'chief',live:true,liveIntroEnabled:false,renewal:2900,entitlements:['chief.subscription'],intro:null,introEnabled:false,sessionTotal:2900,invoiceTotal:2900});
  const chiefKey='c'.repeat(48), promptosKey='p'.repeat(48);
  Object.assign(s.env,{CHIEF_SITE_BILLING_KEY:chiefKey,CHIEF_SITE_BILLING_ENABLED:'true',
    CHIEF_SITE_BILLING_ORIGIN:'https://chief.jussco.chatgpt.site',CHIEF_SITE_BILLING_ENTITLEMENT:'chief.subscription',
