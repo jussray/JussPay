@@ -188,9 +188,9 @@ async function siteBillingRequest(request,env,product,operation){
   const plan=plans(env)[product];
   if(!catalogOfferAvailable(product,plan,env)||!plan.entitlements.includes(entitlement)||
      !Object.hasOwn(stripeConfiguration(env).products,product))fail(503,'checkout_unavailable');
-  if(operation==='offer')return json({subject:input.subject,product,billingMode:'live',
-    recurringAmountMinor:plan.unitAmount,currency:plan.currency,interval:plan.interval,
-    termsUrl:plan.termsUrl,providerAvailabilityVerified:false});
+  if(operation==='offer')return json({subject:input.subject,product,...(plan.intro?introOffer(plan,env):{
+    billingMode:'live',recurringAmountMinor:plan.unitAmount,currency:plan.currency,
+    interval:plan.interval,termsUrl:plan.termsUrl,providerAvailabilityVerified:false})});
   const response=await routeUser(env,subject,'/checkout',{product,
     ...(input.introConsent!==undefined?{introConsent:input.introConsent}:{}),returnAccountUrl:site.origin+site.path});
   if(!response.ok)return response;
@@ -342,9 +342,10 @@ export default {async fetch(request,env){try{
        !catalogOfferAvailable(product,plan,env)||!Object.hasOwn(stripeConfiguration(env).products,product)){
       fail(503,'checkout_unavailable');
     }
-    return json({product,billingMode:env.STRIPE_LIVE==='true'?'live':'test',
-      recurringAmountMinor:plan.unitAmount,currency:plan.currency,interval:plan.interval,
-      termsUrl:plan.termsUrl,providerAvailabilityVerified:false});
+    return json({product,...(plan.intro?introOffer(plan,env):{
+      billingMode:env.STRIPE_LIVE==='true'?'live':'test',recurringAmountMinor:plan.unitAmount,
+      currency:plan.currency,interval:plan.interval,termsUrl:plan.termsUrl,
+      providerAvailabilityVerified:false})});
   }
   if(url.pathname==='/webhook' && request.method==='POST'){
     const raw=await boundedText(request,262144);
