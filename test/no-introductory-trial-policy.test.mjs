@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {catalogOfferAvailable} from '../src/worker.mjs';
+import worker, {catalogOfferAvailable} from '../src/worker.mjs';
+import {combinedEnv} from './harness.mjs';
 import {readFileSync} from 'node:fs';
 
 const read = path => readFileSync(new URL(path, import.meta.url), 'utf8');
@@ -61,4 +62,34 @@ test('a disabled live introductory switch never advertises an introductory plan'
     },
   };
   assert.equal(catalogOfferAvailable('promptos', introPlan, liveWithoutIntro), false);
+});
+
+test('standard PromptOS site billing exposes recurring terms without an introductory trial', async () => {
+  const {env} = combinedEnv({subject: 'standard-site-account'});
+  Object.assign(env, {
+    STRIPE_LIVE: 'true',
+    LIVE_INTRODUCTORY_OFFERS_ENABLED: 'false',
+    PAYMENTS_ENABLED: 'true',
+    APPROVED_REFUND_POLICY: 'account_hold',
+    APPROVED_PLANS: JSON.stringify({promptos: standardPlan}),
+    PROMPTOS_SITE_BILLING_ENABLED: 'true',
+    PROMPTOS_SITE_BILLING_ORIGIN: 'https://promptos.foundercontrolroom.org',
+    PROMPTOS_SITE_BILLING_KEY: 'p'.repeat(48),
+  });
+  const response = await worker.fetch(new Request('https://billing.example/v1/promptos/offer', {
+    method: 'POST',
+    headers: {authorization: 'Bearer ' + 'p'.repeat(48), 'content-type': 'application/json'},
+    body: JSON.stringify({product: 'promptos', subject: 'site-account'}),
+  }), env);
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), {
+    subject: 'site-account',
+    product: 'promptos',
+    billingMode: 'live',
+    recurringAmountMinor: 1900,
+    currency: 'usd',
+    interval: 'month',
+    termsUrl: standardPlan.termsUrl,
+    providerAvailabilityVerified: false,
+  });
 });
