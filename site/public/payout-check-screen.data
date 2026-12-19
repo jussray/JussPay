@@ -1,0 +1,34 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Artist Payout Check | JussPay</title><style>
+:root{color-scheme:dark;--bg:#131512;--paper:#1d211a;--line:#41493a;--ink:#f7f5e9;--muted:#c2c7b6;--gold:#edcf80;--mint:#bde3ad}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 65% 0%,#303727 0%,var(--bg) 62%);color:var(--ink);font:16px/1.55 system-ui,sans-serif;min-height:100vh}
+main{max-width:960px;margin:auto;padding:clamp(20px,4vw,48px)}header{display:flex;justify-content:space-between;align-items:center;gap:12px;border-bottom:1px solid var(--line);padding-bottom:17px}.brand{font-weight:750;letter-spacing:.02em}.stamp,.kicker{font-size:.72rem;letter-spacing:.13em;text-transform:uppercase}.stamp{color:var(--mint);border:1px solid var(--line);border-radius:24px;padding:6px 11px;text-align:center}.kicker{color:var(--gold);margin:31px 0 5px}
+h1{font:500 clamp(2.45rem,7vw,5rem)/1.04 Georgia,serif;letter-spacing:-.055em;margin:0;max-width:15ch}.sub{color:var(--muted);max-width:48ch;margin:15px 0 25px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:16px}.card{background:var(--paper);border:1px solid var(--line);border-radius:18px;padding:clamp(16px,3vw,24px);min-width:0}
+h2{font-size:1rem;margin:0 0 12px}.row{display:flex;justify-content:space-between;gap:10px;padding:6px 0;font-size:.94rem}.row span:first-child{color:var(--muted)}.row span:last-child{white-space:nowrap;font-variant-numeric:tabular-nums}.total{border-top:1px solid var(--line);margin-top:8px;padding-top:12px;font-weight:700}.total span:first-child{color:var(--ink)}
+form label{display:block;font-weight:650}input{width:100%;font:inherit;background:#141710;color:var(--ink);border:1px solid #717b61;border-radius:9px;padding:10px 12px;margin:6px 0 10px}button{cursor:pointer;font:inherit;font-weight:650;border:1px solid var(--line);border-radius:9px;padding:8px 12px;color:var(--ink);background:#2a3224}button[type=submit]{background:var(--gold);color:#242117;border:0;width:100%}button:focus-visible,input:focus-visible{outline:3px solid #f5e6ae;outline-offset:3px}.presets{display:flex;flex-wrap:wrap;gap:7px;margin:10px 0 13px}.presets button{font-size:.8rem}
+output{display:block;border-top:1px solid var(--line);padding-top:12px}.status{color:var(--gold);font-size:.77rem;font-weight:800;letter-spacing:.12em;text-transform:uppercase;margin:0}output[data-kind=match] .status{color:var(--mint)}.amount{font:500 clamp(1.7rem,5vw,3rem)/1.1 Georgia,serif;margin:4px 0 8px;overflow-wrap:anywhere}.note,footer{color:var(--muted);font-size:.87rem;margin:0}footer{margin:18px 0}.note{min-height:2.8em}@media(max-width:640px){.grid{grid-template-columns:1fr}.terms{order:2}.check{order:1}}
+.check label{font-size:.9rem}.check input[type=checkbox]{width:auto;margin-right:.4em}.fields{display:grid;grid-template-columns:1fr 1fr;gap:8px 12px}.fields input{margin-bottom:4px}.grid .check{grid-column:1/-1}.results{display:grid;grid-template-columns:1fr 1fr;gap:12px}.results span{display:block}.notes{color:var(--muted);font-size:.85rem}fieldset{border:0;padding:0;margin:0}legend{font-weight:700;margin-bottom:8px}details{margin-bottom:14px}summary{cursor:pointer}a{color:var(--gold)}@media(max-width:420px){.fields{grid-template-columns:1fr}}</style><script type="module" src="/payout-check.js"></script></head>
+<body><main><header><a class="brand" href="/">JussPay</a><span class="stamp">Synthetic starting example · USD only</span></header>
+<p class="kicker">Artist payout check</p><h1>See how the payout adds up.</h1>
+<p class="sub">Compare confirmed terms with the money received. Nothing gets uploaded, stored, or sent for payment.</p>
+<div class="grid"><section class="card check" aria-labelledby="check"><h2 id="check">Reconcile one full settlement</h2>
+<form novalidate><fieldset><legend>Edit the sample amounts</legend><div class="fields">
+<label>Gross fee (USD)<input name="gross" value="10000.00" inputmode="decimal" maxlength="14"></label>
+<label>Artist split (%)<input name="split" value="70" inputmode="decimal" maxlength="8"></label>
+<label>Fee before split (%)<input name="pre" value="10" inputmode="decimal" maxlength="8"></label>
+<label>Fee after split (%)<input name="post" value="5" inputmode="decimal" maxlength="8"></label>
+<label>Flat fee after split (USD)<input name="flat" value="50.00" inputmode="decimal" maxlength="14"></label>
+<label>Advance remaining (USD)<input name="advance" value="2000.00" inputmode="decimal" maxlength="14"></label>
+<label>Advance recoup rate (%)<input name="advanceRate" value="100" inputmode="decimal" maxlength="8"></label>
+</div><label><input name="noDeductions" type="checkbox">No deductions or recoupment apply</label></fieldset>
+<details><summary>Optional: compare a confirmed due date</summary><div class="fields">
+<label>Confirmed due date<input name="due" type="date"></label>
+<label>Date to check against<input name="asOf" type="date"></label>
+</div><p class="notes">Dates are compared as entered. We do not infer the deadline or label a missing record as nonpayment.</p></details>
+<label>Amount received (USD)<input name="received" value="3500.00" inputmode="decimal" maxlength="14"></label>
+<label><input name="confirmed" type="checkbox" checked>I confirm these terms for this comparison (the default terms are synthetic)</label>
+<button type="submit">Check the difference</button></form>
+<div class="presets"><button type="button" data-preset="3935.00">Load matching example</button><button type="button" data-preset="3500.00">Load $435 difference</button></div>
+<output aria-live="polite"><p class="status" data-output="status">Calculator loading</p><div class="results"><div><span>Expected payout</span><span class="amount" data-output="expected">—</span></div><div><span>Paid versus expected</span><span class="amount" data-output="variance">—</span></div></div><p class="note" data-output="detail"></p></output>
+<noscript>This checker needs JavaScript. The example is synthetic and does not access your account.</noscript></section></div>
+<footer>Single settlement only. Calculates from the values you enter; does not interpret an agreement, check whether someone paid, or move money.</footer></main></body></html>
