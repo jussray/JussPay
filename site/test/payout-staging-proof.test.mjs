@@ -19,6 +19,19 @@ test('exact Worker and assets satisfy staging proof',async()=>{
 test('refuses canonical host without sending a request',async()=>{
   assert.equal((await verifyPayoutStaging('https://jusspay.jussco.company',sha,()=>assert.fail())).reason,'invalid_staging_origin');
 });
+test('rejects noncanonical input before the URL parser or network',async()=>{
+  for (const origin of [
+    qa + '/nested', qa + '/.', qa + '//', qa + '?', qa + '#',
+    qa + ':443', qa + '\n', qa.replace('https://','https://viewer@'),
+    qa.replace('https:','http:'), qa.replace('qa.','qa%2E'), ' ' + qa
+  ]) {
+    let calls=0;
+    const result=await verifyPayoutStaging(origin,sha,()=>{calls++;throw Error('unexpected fetch');});
+    assert.equal(result.reason,'invalid_staging_origin');
+    assert.equal(calls,0);
+  }
+  assert.deepEqual(await verifyPayoutStaging(qa+'/',sha,pass),{ok:true,sha});
+});
 test('refuses stale release before trying calculator assets',async()=>{
   assert.equal((await verifyPayoutStaging(qa,'f'.repeat(40),pass)).reason,'commit_mismatch');
 });

@@ -10,11 +10,13 @@ const stagingHost = /^jusspay-public-qa\.[a-z0-9-]+\.workers\.dev$/;
 
 export async function verifyPayoutStaging(origin, sha, fetcher = fetch) {
   const fail = reason => ({ok:false, reason});
-  let url;
-  try {url = new URL(origin);} catch {return fail('invalid_staging_origin');}
-  if (url.protocol !== 'https:' || !stagingHost.test(url.hostname) ||
-    url.username || url.password || url.port || url.pathname !== '/' || url.search || url.hash)
+  // Admit only the bare QA origin verbatim, before URL normalization.
+  if (typeof origin !== 'string' || !origin.startsWith('https://'))
     return fail('invalid_staging_origin');
+  const host = origin.slice('https://'.length).replace(/\/$/, '');
+  if (!stagingHost.test(host) || ![host, host + '/'].includes(origin.slice('https://'.length)))
+    return fail('invalid_staging_origin');
+  const url = new URL('https://' + host + '/');
   if (!isCommit(sha)) return fail('invalid_commit');
   try {
     const read = (path, method='GET') => fetcher(new URL(path, url), {
