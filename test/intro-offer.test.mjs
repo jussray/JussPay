@@ -15,7 +15,7 @@ const consent=Object.freeze({
   renewalAmountMinor:1900,interval:'month',termsUrl:plan.termsUrl
 });
 
-function scenario({intro=plan.intro,renewalConsent=consent,invalidCoupon=false,firstInvoicePaid=true,
+function scenario({intro=plan.intro,introEnabled=true,renewalConsent=consent,invalidCoupon=false,firstInvoicePaid=true,
   sessionTotal=100,invoiceTotal=100,invoicePrice=plan.priceId,wrongMode=false,live=false,
   app=product,sku=app,renewal=plan.unitAmount,entitlements=sku==='exact_match'?['exact_match.membership']:plan.entitlements,
   sharedCoupon=false,renewalOverrides={}}={}) {
@@ -37,7 +37,7 @@ function scenario({intro=plan.intro,renewalConsent=consent,invalidCoupon=false,f
     mapping.products[sku]=stripeProduct;
     env.TEST_STRIPE_CONFIG=JSON.stringify(mapping);
   }
-  env.INTRODUCTORY_OFFERS_ENABLED='true';
+  env.INTRODUCTORY_OFFERS_ENABLED=introEnabled?'true':'false';
   if(live){env.STRIPE_LIVE='true';env.LIVE_INTRODUCTORY_OFFERS_ENABLED='true';env.STRIPE_SECRET_KEY='sk_live_FIXTURE';}
   env.APP_ORIGIN='https://merchant.example';
   const calls=[];
@@ -69,7 +69,7 @@ function scenario({intro=plan.intro,renewalConsent=consent,invalidCoupon=false,f
       livemode:live,amount_total:sessionTotal,automatic_tax:{enabled:true,status:'requires_location_inputs'},billing_address_collection:'required',url:'https://checkout.stripe.com/c/test_intro'});
     if(path==='/v1/subscriptions/sub_intro')return Response.json({
       id:'sub_intro',customer:'cus_persona',status:'active',latest_invoice:latestInvoice,automatic_tax:{enabled:true},
-      metadata:{jusspay_subject:'person-a',jusspay_product:sku,jusspay_intro:'usd_100_first_month_v1'},
+      metadata:{jusspay_subject:'person-a',jusspay_product:sku,...(intro?{jusspay_intro:'usd_100_first_month_v1'}:{})},
       items:{data:[{quantity:1,price:{id:plan.priceId},current_period_end:latestInvoice==='in_first'?firstEnd:renewalEnd}]}
     });
     if(path==='/v1/invoices/in_first')return Response.json({
@@ -90,7 +90,7 @@ function scenario({intro=plan.intro,renewalConsent=consent,invalidCoupon=false,f
   };
   const checkout=()=>worker.fetch(new Request('https://billing.example/checkout',{
     method:'POST',headers:{authorization:'Bearer person-a','Content-Type':'application/json'},
-    body:JSON.stringify({product:sku,introConsent:renewalConsent,unitAmount:1,priceId:'price_attacker'})
+    body:JSON.stringify({product:sku,...(config.intro?{introConsent:renewalConsent}:{}),unitAmount:1,priceId:'price_attacker'})
   }),env);
   const ev=(id='evt_first')=>billing.event({event:{id,type:'invoice.paid',data:{object:{
     customer:'cus_persona',subscription:'sub_intro'
@@ -108,13 +108,14 @@ test('optional introductory contract must be exact, approved and first USD $1',(
 });
 
 for(const [app,renewal] of Object.entries({chief:2900,thinktank:2100,sol:1600,fcr:3300})){
-  test(`${app} quotes $1, checks its own renewal, and unlocks only its own paid entitlement`,async()=>{
+  test(`${app} standard recurring offer grants only its own paid entitlement`,async()=>{
     const entitlements=[`${app}.fixture_access`];
-    const s=scenario({app,renewal,entitlements,live:true,renewalConsent:{...consent,renewalAmountMinor:renewal}});
+    const s=scenario({app,renewal,entitlements,live:true,intro:undefined,introEnabled:false,
+      sessionTotal:renewal,invoiceTotal:renewal});
     const offer=await worker.fetch(new Request(`https://billing.example/offer?product=${app}`,{headers:{authorization:'Bearer person-a'}}),s.env);
     assert.equal(offer.status,200);
-    assert.deepEqual(await offer.json(),{product:app,billingMode:'live',firstInvoiceAmountMinor:100,
-      renewalAmountMinor:renewal,currency:'usd',interval:'month',termsUrl:plan.termsUrl,providerAvailabilityVerified:false});
+    assert.deepEqual(await offer.json(),{product:app,billingMode:'live',recurringAmountMinor:renewal,
+      currency:'usd',interval:'month',termsUrl:plan.termsUrl,providerAvailabilityVerified:false});
     assert.deepEqual(s.calls,[]);
     assert.equal((await s.checkout()).status,200);
     const readRights=async()=>{
@@ -129,7 +130,9 @@ for(const [app,renewal] of Object.entries({chief:2900,thinktank:2100,sol:1600,fc
     assert.equal((await signedEvent(s.env,'evt_paid','invoice.paid',invoice)).status,200);
     const rights=await readRights();
     assert.deepEqual(rights.map(row=>({product:row.product,entitlements:row.entitlements})),[{product:app,entitlements}]);
-    assert.equal((await s.checkout()).status,409);
+    const repeat=await s.checkout();
+    assert.equal(repeat.status,409);
+    assert.equal((await repeat.json()).error,'already_subscribed');
   });
 }
 
@@ -152,30 +155,31 @@ test('portfolio offers require an account and approved mapped terms, with storef
   assert.deepEqual(s.calls,[]);
 });
 
-test('explicit live configuration creates a $1 checkout and waits for the live first invoice',async()=>{
+test('live introductory pricing stays blocked even when its environment flag is set',async()=>{
  const s=scenario({live:true});
+ s.env.LIVE_INTRODUCTORY_OFFERS_ENABLED='true';
+ const offer=await worker.fetch(new Request('https://billing.example/offer?product=promptos',{
+   headers:{authorization:'Bearer person-a'}
+ }),s.env);
+ assert.equal(offer.status,503);
+ assert.equal((await offer.json()).error,'checkout_unavailable');
  const response=await s.checkout();
- assert.equal(response.status,200,JSON.stringify(s.calls.map(x=>x.path)));
- assert.equal((await response.json()).billingMode,'live');
- assert.deepEqual(await s.billing.readEntitlements(),[]);
- await s.ev();
- assert.equal((await s.billing.readEntitlements()).length,1);
- const repeat=await s.checkout();
- assert.equal(repeat.status,409);
- assert.equal((await repeat.json()).error,'introductory_offer_already_redeemed');
+ assert.equal(response.status,503);
+ assert.equal((await response.json()).error,'introductory_offer_disabled');
+ assert(!s.calls.some(x=>x.path==='/v1/checkout/sessions'));
 });
 
-test('Sites billing uses a scoped subject and serves only an authenticated live $1 offer',async()=>{
- const s=scenario({live:true});
+test('Sites billing serves standard recurring terms without a live introductory offer',async()=>{
+ const s=scenario({live:true,intro:undefined,introEnabled:false,sessionTotal:1900,invoiceTotal:1900});
  const key='k'.repeat(48), subject='sites-fixture';
  Object.assign(s.env,{PROMPTOS_SITE_BILLING_KEY:key,PROMPTOS_SITE_BILLING_ENABLED:'true',PROMPTOS_SITE_BILLING_ORIGIN:'https://promptos.foundercontrolroom.org'});
  const request=(operation,auth=key,extra={})=>worker.fetch(new Request('https://billing.example/v1/promptos/'+operation,{method:'POST',headers:{authorization:'Bearer '+auth},body:JSON.stringify({product:'promptos',subject,...extra})}),s.env);
  assert.equal((await request('offer','v'.repeat(48))).status,401);
  const offer=await request('offer');
  assert.equal(offer.status,200);
- assert.equal((await offer.json()).firstInvoiceAmountMinor,100);
+ assert.equal((await offer.json()).recurringAmountMinor,1900);
  assert.equal((await request('membership')).status,200);
- const checkout=await request('checkout',key,{introConsent:consent});
+ const checkout=await request('checkout',key);
  assert.equal(checkout.status,200);
  const create=s.calls.find(x=>x.path==='/v1/checkout/sessions');
  assert.equal(create.params.get('client_reference_id'),'sites:promptos:'+subject);
@@ -185,7 +189,7 @@ test('Sites billing uses a scoped subject and serves only an authenticated live 
 
 test('Chief Sites uses its own credential, billable entitlement and return path',async()=>{
  const subject='fixture-chief';
- const s=scenario({app:'chief',live:true,entitlements:['chief.subscription']});
+ const s=scenario({app:'chief',live:true,entitlements:['chief.subscription'],intro:undefined,introEnabled:false,sessionTotal:2900,invoiceTotal:2900});
  const chiefKey='c'.repeat(48), promptosKey='p'.repeat(48);
  Object.assign(s.env,{CHIEF_SITE_BILLING_KEY:chiefKey,CHIEF_SITE_BILLING_ENABLED:'true',
    CHIEF_SITE_BILLING_ORIGIN:'https://chief.jussco.chatgpt.site',CHIEF_SITE_BILLING_ENTITLEMENT:'chief.subscription',
@@ -197,8 +201,8 @@ test('Chief Sites uses its own credential, billable entitlement and return path'
  assert.equal((await call('offer',chiefKey,{},'promptos')).status,401);
  assert.equal((await call('offer',chiefKey,{product:'promptos'})).status,400);
  assert.equal((await call('membership')).status,200);
- assert.equal((await (await call('offer')).json()).firstInvoiceAmountMinor,100);
- assert.equal((await call('checkout',chiefKey,{introConsent:consent,returnAccountUrl:'https://bad.example'})).status,200);
+ assert.equal((await (await call('offer')).json()).recurringAmountMinor,2900);
+ assert.equal((await call('checkout',chiefKey,{returnAccountUrl:'https://bad.example'})).status,200);
  const session=s.calls.find(x=>x.path==='/v1/checkout/sessions');
  assert.equal(session.params.get('client_reference_id'),'sites:chief:'+subject);
  assert.equal(session.params.get('success_url'),'https://chief.jussco.chatgpt.site/app/billing?checkout=processing');
