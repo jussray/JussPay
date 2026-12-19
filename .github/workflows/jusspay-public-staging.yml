@@ -93,3 +93,8 @@ jobs:
           JUSSPAY_PUBLIC_PREVIEW_URL: ${{ vars.JUSSPAY_PUBLIC_PREVIEW_URL }}
           JUSSPAY_EXPECTED_PREVIEW_SHA: ${{ github.sha }}
         run: node scripts/verify-public-http-parity.mjs
+      - name: Verify staged payout checker against exact release bytes
+        env:
+          JUSSPAY_PUBLIC_PREVIEW_URL: ${{ vars.JUSSPAY_PUBLIC_PREVIEW_URL }}
+          JUSSPAY_EXPECTED_PREVIEW_SHA: ${{ github.sha }}
+        run: node scripts/verify-payout-check-staging.mjs

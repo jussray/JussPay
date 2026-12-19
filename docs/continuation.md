@@ -136,3 +136,9 @@ Six existing landing controls route through a dedicated navigation module when S
 - Source baseline: `ee1b8a79774626f9204ac30311d67704235ce5dc`. The existing QA check could accept a preview with matching HTML from a stale commit. The protected workflow now stamps only the isolated staging Worker and the parity CLI requires its matching commit stamp from the anonymous GET response. Missing or stale stamps and incorrect QA origins fail closed.
 - Two new regression groups failed on the baseline. The candidate passed `npm run check` and 553 tests, none skipped. This is not a hosted or production checkout receipt.
 - Scope: public QA only, separate from WooCommerce and core checkout. No service bindings, flags, payment settings, or host routes changed. Rollback is a reviewed reversal of this source-only candidate. Next: independent review, exact hosted checks, and authorized QA deployment with runtime verification.
+
+## 2026-12-19 UTC: artist payout check candidate
+
+Base: 601f9496744d9f56110fa1436ff0329cf9cad9a0. Adds an editable, local-only USD single-settlement demo at /payout-check in the asset-based public site candidate. Expected and received values use integer cents. Optional explicit dates do not establish payment status; a missing received amount is unverified. No upload, network submission, account, Stripe, receipt, billing or activation changes. The locked immersive homepage is unchanged.
+
+Proof: synthetic $3,935 fixture matches, $3,500 reports $435 variance, fractional split and recoupment cases pass; matching currency, bounded percentages, confirmed terms, and valid dates are required. Next: reviewed exact candidate, isolated public staging browser and root parity proof, then separately authorized release that preserves the existing live immersive Worker. No data migration; rollback reverses only the isolated calculator route and assets.
