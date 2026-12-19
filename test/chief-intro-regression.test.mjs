@@ -32,7 +32,7 @@ test('Chief rejects an intro request when no approved intro offer is configured'
 test('portfolio introductory mode rejects an ordinary plan for every core product',()=>{
   const ordinary={approved:true,priceId:'price_fixture',unitAmount:2900,currency:'usd',interval:'month',termsUrl:'https://merchant.example/terms',entitlements:['fixture']};
   for(const product of Object.keys(PRODUCTS)){
-    assert.equal(catalogOfferAvailable(product,ordinary,{STRIPE_LIVE:'false',INTRODUCTORY_OFFERS_ENABLED:'true'}),false,product);
+    assert.equal(catalogOfferAvailable(product,ordinary,{STRIPE_LIVE:'false',STRIPE_SECRET_KEY:'sk_test_FIXTURE',INTRODUCTORY_OFFERS_ENABLED:'true'}),false,product);
   }
 });
 
