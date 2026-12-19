@@ -123,3 +123,14 @@ drift, or unreadable provider evidence fails closed. Keep staging body parity,
 visual QA, source lock, and existing raw HTTP parity separately enforced until a
 subsequent explicitly reviewed release-lane change. Do not commit credentials or
 instruct anyone to paste them into a PR.
+
+### Calculator-only release candidate
+
+`node scripts/package-payout-assets.mjs` prepares only the calculator assets.
+`site/wrangler.payout-only.jsonc` describes a separate Worker with no domain,
+public preview, backend binding, or production route. It does not replace the
+existing site Worker or billing API. The existing protected full-site QA lane
+must attest the exact candidate before route approval. Any production cutover
+must independently verify the serving Worker, add only the two approved
+calculator paths, confirm home, account and checkout parity, and record
+separate rollback instructions. No credential or charge is part of this build.
