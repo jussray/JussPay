@@ -101,15 +101,14 @@ function validAutomaticTax(session){
   return session.automatic_tax?.enabled===true && session.billing_address_collection==='required' && session.automatic_tax.status!=='failed';
 }
 function introEnabled(env){
-  // Live $1 introductory pricing is not authorized. Only isolated test-mode fixtures may opt in.
-  return env.STRIPE_LIVE==='false'&&env.INTRODUCTORY_OFFERS_ENABLED==='true'&&testKey(env);
+  return env.STRIPE_LIVE==='true'?env.LIVE_INTRODUCTORY_OFFERS_ENABLED==='true':env.STRIPE_LIVE==='false'&&env.INTRODUCTORY_OFFERS_ENABLED==='true'&&testKey(env);
 }
 function requiresIntro(env){
   // Intro pricing is opt-in only; live standard plans must not inherit a $1 trial requirement.
   return introEnabled(env);
 }
 export function introOffer(plan,env){
-  return {billingMode:'test',firstInvoiceAmountMinor:100,renewalAmountMinor:plan.unitAmount,currency:'usd',interval:'month',termsUrl:plan.termsUrl,providerAvailabilityVerified:false};
+  return {billingMode:env.STRIPE_LIVE==='true'?'live':'test',firstInvoiceAmountMinor:100,renewalAmountMinor:plan.unitAmount,currency:'usd',interval:'month',termsUrl:plan.termsUrl,providerAvailabilityVerified:false};
 }
 function validIntroCheckout(session,env){
   return session.mode==='subscription' && session.livemode===(env.STRIPE_LIVE==='true') &&
