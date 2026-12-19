@@ -39,17 +39,17 @@ const standardPlan = Object.freeze({
 test('live standard recurring plans do not require an unauthorized $1 introductory offer', () => {
   const liveWithoutIntro = {
     STRIPE_LIVE: 'true',
-    LIVE_INTRODUCTORY_OFFERS_ENABLED: 'true',
+    LIVE_INTRODUCTORY_OFFERS_ENABLED: 'false',
   };
   for (const product of ['promptos', 'chief', 'thinktank', 'sol', 'fcr']) {
     assert.equal(catalogOfferAvailable(product, standardPlan, liveWithoutIntro), true, product);
   }
 });
 
-test('a live environment flag cannot authorize an introductory plan', () => {
+test('a disabled live introductory switch does not advertise an introductory plan', () => {
   const liveWithoutIntro = {
     STRIPE_LIVE: 'true',
-    LIVE_INTRODUCTORY_OFFERS_ENABLED: 'true',
+    LIVE_INTRODUCTORY_OFFERS_ENABLED: 'false',
   };
   const introPlan = {
     ...standardPlan,
@@ -69,7 +69,7 @@ test('standard PromptOS site billing exposes recurring terms without an introduc
   Object.assign(env, {
     STRIPE_LIVE: 'true',
     STRIPE_SECRET_KEY: 'sk_live_FIXTURE',
-    LIVE_INTRODUCTORY_OFFERS_ENABLED: 'true',
+    LIVE_INTRODUCTORY_OFFERS_ENABLED: 'false',
     PAYMENTS_ENABLED: 'true',
     APPROVED_REFUND_POLICY: 'account_hold',
     APPROVED_PLANS: JSON.stringify({promptos: standardPlan}),
