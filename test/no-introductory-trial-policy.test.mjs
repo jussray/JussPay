@@ -46,10 +46,10 @@ test('live standard recurring plans do not require an unauthorized $1 introducto
   }
 });
 
-test('a disabled live introductory switch does not advertise an introductory plan', () => {
+test('a live environment flag cannot authorize an introductory plan', () => {
   const liveWithoutIntro = {
     STRIPE_LIVE: 'true',
-    LIVE_INTRODUCTORY_OFFERS_ENABLED: 'false',
+    LIVE_INTRODUCTORY_OFFERS_ENABLED: 'true',
   };
   const introPlan = {
     ...standardPlan,
