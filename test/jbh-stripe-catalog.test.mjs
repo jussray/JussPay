@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { reconcile } from '../scripts/jbh-stripe-catalog.mjs';
 
 const catalog = { 'TEST-SKU': { approved: true, name: 'Example', unitAmount: 7500, currency: 'usd', vendor: 'example' } };
-const price = { id: 'price_example', product: 'prod_example', active: true, livemode: true, type: 'one_time', currency: 'usd', unit_amount: 7500, metadata: {}, lookup_key: null };
+const price = { id: 'price_example', product: 'prod_example', active: true, livemode: true, type: 'one_time', billing_scheme: 'per_unit', currency: 'usd', unit_amount: 7500, metadata: {}, lookup_key: null };
 const run = (data, reviewed = {}, live = true, c = catalog) => reconcile(c, { data, has_more: false }, reviewed, live);
 
 test('unlabelled prices are not guessed even when amount matches', () => {
@@ -29,4 +29,14 @@ test('conflicting tags, duplicate candidates, and shared price IDs are rejected'
 test('truncated exports and empty catalogs cannot report ready', () => {
   assert.throws(() => reconcile(catalog, {data:[price], has_more:true}, {}, true));
   assert.throws(() => run([], {}, true, {}));
+});
+
+test('offline reconciliation refuses price shapes that JBH checkout rejects', () => {
+  const tagged = {...price, lookup_key:'TEST-SKU', metadata:{jbh_sku:'TEST-SKU'}};
+  for (const override of [{billing_scheme:undefined},{billing_scheme:'tiered'},{custom_unit_amount:{minimum:1}},{transform_quantity:{divide_by:2,round:'up'}}]) {
+    const result = run([{...tagged,...override}]);
+    assert.equal(result.ready,false);
+    assert.equal(result.rows[0].status,'conflict');
+  }
+  assert.equal(run([{...tagged,custom_unit_amount:null,transform_quantity:null}]).ready,true);
 });
