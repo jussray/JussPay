@@ -1,14 +1,15 @@
 # JussPay payment safety and migration contract
 
-Status: **CODE ON MAIN, NOT ACTIVATED / DEPLOYMENT NOT VERIFIED / NO LIVE CHARGES** (checked at `e14909d`, 2026-11-05).
+Status: **CORE SUBSCRIPTION SOURCE CONFIG FAIL-CLOSED / PROVIDER AND PRODUCTION RUNTIME NOT VERIFIED / NO $1 FIRST-MONTH TRIAL AUTHORIZED** (source reviewed on `main` at `50f6edb031238a991a84e9779c342511f321e0fc`, 2026-12-19).
 
-This document is a review and implementation gate, not evidence that JussPay processes payments.
+This document is a review and implementation gate, not evidence that JussPay processes payments. Versioned configuration is not a substitute for a live provider readback.
 
-## Current evidence (2026-11-05, `e14909d`)
-- `npm run check` is clean and `npm test` passes 76/76 locally (Node 22.23.4).
-- Checkout, portal, entitlement, webhook, and gated order and subscription routes are present in `src/`.
-- Not verified: a Stripe sandbox run, a deployed Worker, a configured `AUTH` binding, or any live charge.
-- Activation gates remain as listed in `README.md`: approved plans, `APPROVED_REFUND_POLICY=account_hold`, AUTH, Stripe secrets, sandbox config, the webhook endpoint, and the host route.
+## Current source evidence (2026-12-19, `50f6edb`)
+- `wrangler.jsonc` declares core `STRIPE_LIVE=false`, `PAYMENTS_ENABLED=false`, `APPROVED_PLANS={}`, `INTRODUCTORY_OFFERS_ENABLED=false`, and `LIVE_INTRODUCTORY_OFFERS_ENABLED=false` in the production vars block. The preview block also keeps payment and introductory-offer flags false.
+- The separate JBH lane has `JBH_ORDERS_ENABLED=true` and `JBH_STRIPE_LIVE=true` in versioned config, while `JBH_LIVE_CHARGES_APPROVED=false`; private approval and emergency-state checks remain authoritative. This is not authorization to charge.
+- Checkout, portal, entitlement, webhook, and gated order/subscription routes exist in source. Their presence does not prove the deployed Worker, bindings, Stripe account, webhook, checkout, payment, receipt persistence or fulfillment.
+- Production provider readback, real sandbox checkout, signed webhook delivery, and app entitlement delivery are not verified by this source inspection.
+- No $1 first-month trial or introductory offer is authorized. Keep both introductory-offer flags false. No $1 first-month trial or introductory offer is authorized. Optional introductory-offer code remains dormant unless a separate explicit founder decision and reviewed release supersede this policy.
 
 ## Authority and separation
 - Authoritative source: `jussray/JussPay`. Keep the parent `jussray/jussray` website independent.
@@ -37,7 +38,7 @@ This document is a review and implementation gate, not evidence that JussPay pro
 
 ## Required payment invariants
 
-New live subscriptions through the core require an approved monthly USD plan with exactly $1 charged for the first invoice, including tax. The provider-owned coupon must apply once to the selected product. Checkout presents the approved monthly renewal amount and requires consent. The first paid invoice establishes entitlement and records redemption together. Ordinary renewals use that receipt. Checkout in test mode and live mode use separate controls and storage.
+No $1 first-month trial or introductory offer is authorized. New subscriptions, if separately approved, must use the standard founder-approved recurring price, explicit renewal consent, provider-verified payment and product-specific entitlement delivery. Keep both introductory-offer flags false in production and preview. The code may retain optional introductory-offer support for future use, but no $1 offer, coupon, discount or first-month pricing may be configured or advertised without a separate explicit founder decision and a reviewed release. Test and live billing remain isolated.
 
 PromptOS Sites can request an offer, checkout, and membership at `/v1/promptos/offer`, `/v1/promptos/checkout`, and `/v1/promptos/membership`. The JussPay Worker needs the route, a dedicated `PROMPTOS_SITE_BILLING_KEY` matched by the Sites `PROMPTOS_ENTITLEMENTS_KEY`, and the approved `PROMPTOS_SITE_BILLING_ORIGIN`. Sites `PROMPTOS_ENTITLEMENTS_ORIGIN` must point to that Worker. The bridge uses distinct Sites subjects. Existing billing accounts need an independently verified linking process before migration. `PROMPTOS_SITE_BILLING_ENABLED` and `LIVE_INTRODUCTORY_OFFERS_ENABLED` default off pending provider and release verification.
 1. Checkout creation must use a server-owned product/price catalog. Never trust client-supplied amount, currency, price, account, or merchant.
