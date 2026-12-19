@@ -39,17 +39,17 @@ const standardPlan = Object.freeze({
 test('live standard recurring plans do not require an unauthorized $1 introductory offer', () => {
   const liveWithoutIntro = {
     STRIPE_LIVE: 'true',
-    LIVE_INTRODUCTORY_OFFERS_ENABLED: 'false',
+    LIVE_INTRODUCTORY_OFFERS_ENABLED: 'true',
   };
   for (const product of ['promptos', 'chief', 'thinktank', 'sol', 'fcr']) {
     assert.equal(catalogOfferAvailable(product, standardPlan, liveWithoutIntro), true, product);
   }
 });
 
-test('a disabled live introductory switch never advertises an introductory plan', () => {
+test('a live environment flag cannot authorize an introductory plan', () => {
   const liveWithoutIntro = {
     STRIPE_LIVE: 'true',
-    LIVE_INTRODUCTORY_OFFERS_ENABLED: 'false',
+    LIVE_INTRODUCTORY_OFFERS_ENABLED: 'true',
   };
   const introPlan = {
     ...standardPlan,
@@ -68,6 +68,7 @@ test('standard PromptOS site billing exposes recurring terms without an introduc
   const {env} = combinedEnv({subject: 'standard-site-account'});
   Object.assign(env, {
     STRIPE_LIVE: 'true',
+    STRIPE_SECRET_KEY: 'sk_live_FIXTURE',
     LIVE_INTRODUCTORY_OFFERS_ENABLED: 'false',
     PAYMENTS_ENABLED: 'true',
     APPROVED_REFUND_POLICY: 'account_hold',
@@ -81,8 +82,9 @@ test('standard PromptOS site billing exposes recurring terms without an introduc
     headers: {authorization: 'Bearer ' + 'p'.repeat(48), 'content-type': 'application/json'},
     body: JSON.stringify({product: 'promptos', subject: 'site-account'}),
   }), env);
-  assert.equal(response.status, 200);
-  assert.deepEqual(await response.json(), {
+  const payload = await response.json();
+  assert.equal(response.status, 200, JSON.stringify(payload));
+  assert.deepEqual(payload, {
     subject: 'site-account',
     product: 'promptos',
     billingMode: 'live',
