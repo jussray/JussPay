@@ -74,6 +74,7 @@ test('standard PromptOS site billing exposes recurring terms without an introduc
     APPROVED_REFUND_POLICY: 'account_hold',
     APPROVED_PLANS: JSON.stringify({promptos: standardPlan}),
     PROMPTOS_SITE_BILLING_ENABLED: 'true',
+    PROMPTOS_SITE_BILLING_ENTITLEMENT: 'promptos.personal_prompts',
     PROMPTOS_SITE_BILLING_ORIGIN: 'https://promptos.foundercontrolroom.org',
     PROMPTOS_SITE_BILLING_KEY: 'p'.repeat(48),
   });
