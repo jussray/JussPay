@@ -101,7 +101,7 @@ function validAutomaticTax(session){
   return session.automatic_tax?.enabled===true && session.billing_address_collection==='required' && session.automatic_tax.status!=='failed';
 }
 function introEnabled(env){
-  return env.STRIPE_LIVE==='true'?env.LIVE_INTRODUCTORY_OFFERS_ENABLED==='true':env.STRIPE_LIVE==='false'&&env.INTRODUCTORY_OFFERS_ENABLED==='true'&&testKey(env);
+  return env.STRIPE_LIVE==='false'&&env.INTRODUCTORY_OFFERS_ENABLED==='true'&&testKey(env);
 }
 function requiresIntro(env){
   // Intro pricing is opt-in only; live standard plans must not inherit a $1 trial requirement.
