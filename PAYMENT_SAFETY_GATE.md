@@ -9,7 +9,7 @@ This document is a review and implementation gate, not evidence that JussPay pro
 - The separate JBH lane has `JBH_ORDERS_ENABLED=true` and `JBH_STRIPE_LIVE=true` in versioned config, while `JBH_LIVE_CHARGES_APPROVED=false`; private approval and emergency-state checks remain authoritative. This is not authorization to charge.
 - Checkout, portal, entitlement, webhook, and gated order/subscription routes exist in source. Their presence does not prove the deployed Worker, bindings, Stripe account, webhook, checkout, payment, receipt persistence or fulfillment.
 - Production provider readback, real sandbox checkout, signed webhook delivery, and app entitlement delivery are not verified by this source inspection.
-- No $1 first-month trial or introductory offer is authorized. Keep both introductory-offer flags false unless a separate explicit founder decision and reviewed release supersede this policy.
+- No $1 first-month trial or introductory offer is authorized. Keep both introductory-offer flags false. Optional introductory-offer fixtures remain isolated to test mode; live introductory pricing is blocked in code and cannot be enabled by changing an environment flag. Any future change requires a separate explicit founder decision and reviewed release.
 
 ## Authority and separation
 - Authoritative source: `jussray/JussPay`. Keep the parent `jussray/jussray` website independent.
