@@ -28,7 +28,7 @@ test('production and preview introductory-offer switches remain off', () => {
 
 const standardPlan = Object.freeze({
   approved: true,
-  priceId: 'price_standard_recurring',
+  priceId: 'price_standardrecurring',
   unitAmount: 1900,
   currency: 'usd',
   interval: 'month',

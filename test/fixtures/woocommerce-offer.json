@@ -5,5 +5,6 @@
   "renewalAmountMinor": 2900,
   "currency": "usd",
   "interval": "month",
-  "termsUrl": "https://merchant.example/terms"
+  "termsUrl": "https://merchant.example/terms",
+  "providerAvailabilityVerified": false
 }
