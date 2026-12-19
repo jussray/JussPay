@@ -88,7 +88,7 @@ export function plans(env){
 // Plan eligibility only; this does not prove provider or checkout readiness.
 export function catalogOfferAvailable(product,plan,env){
   if(!plan || !Object.hasOwn(PRODUCTS,product) || (product===EXACT_MATCH&&(!exactSandbox(env)||env.EXACT_MATCH_SANDBOX_CHECKOUT_ENABLED!=='true')))return false;
-  if(!plan.intro)return product!=='promptos'&&!requiresIntro(env);
+  if(!plan.intro)return !requiresIntro(env);
   return Boolean(plan.intro.tax&&introEnabled(env));
 }
 // The account-facing sandbox must never advertise a regular-price signup.
@@ -104,7 +104,8 @@ function introEnabled(env){
   return env.STRIPE_LIVE==='true'?env.LIVE_INTRODUCTORY_OFFERS_ENABLED==='true':env.STRIPE_LIVE==='false'&&env.INTRODUCTORY_OFFERS_ENABLED==='true'&&testKey(env);
 }
 function requiresIntro(env){
-  return env.STRIPE_LIVE==='true'||env.INTRODUCTORY_OFFERS_ENABLED==='true';
+  // Intro pricing is opt-in only; live standard plans must not inherit a $1 trial requirement.
+  return introEnabled(env);
 }
 export function introOffer(plan,env){
   return {billingMode:env.STRIPE_LIVE==='true'?'live':'test',firstInvoiceAmountMinor:100,renewalAmountMinor:plan.unitAmount,currency:'usd',interval:'month',termsUrl:plan.termsUrl};
@@ -183,11 +184,15 @@ async function siteBillingRequest(request,env,product,operation){
     return json({subject:input.subject,product,mode:'live',status:current?'active':'inactive',
       ...(current?{paidThrough:new Date(current.until*1000).toISOString()}:{})});
   }
-  if(env.PAYMENTS_ENABLED!=='true'||!introEnabled(env)||env.APPROVED_REFUND_POLICY!=='account_hold')fail(503,'checkout_unavailable');
+  if(env.PAYMENTS_ENABLED!=='true'||env.APPROVED_REFUND_POLICY!=='account_hold')fail(503,'checkout_unavailable');
   const plan=plans(env)[product];
-  if(!plan?.intro?.tax||!plan.entitlements.includes(entitlement))fail(503,'checkout_unavailable');
-  if(operation==='offer')return json({subject:input.subject,product,...introOffer(plan,env)});
-  const response=await routeUser(env,subject,'/checkout',{product,introConsent:input.introConsent,returnAccountUrl:site.origin+site.path});
+  if(!catalogOfferAvailable(product,plan,env)||!plan.entitlements.includes(entitlement)||
+     !Object.hasOwn(stripeConfiguration(env).products,product))fail(503,'checkout_unavailable');
+  if(operation==='offer')return json({subject:input.subject,product,billingMode:'live',
+    recurringAmountMinor:plan.unitAmount,currency:plan.currency,interval:plan.interval,
+    termsUrl:plan.termsUrl,providerAvailabilityVerified:false});
+  const response=await routeUser(env,subject,'/checkout',{product,
+    ...(input.introConsent!==undefined?{introConsent:input.introConsent}:{}),returnAccountUrl:site.origin+site.path});
   if(!response.ok)return response;
   return json({...await response.json(),subject:input.subject,product});
 }
@@ -334,10 +339,12 @@ export default {async fetch(request,env){try{
     const [product]=products;
     const plan=plans(env)[product];
     if(env.PAYMENTS_ENABLED!=='true'||env.APPROVED_REFUND_POLICY!=='account_hold'||
-       !catalogOfferAvailable(product,plan,env)||!plan?.intro?.tax||!Object.hasOwn(stripeConfiguration(env).products,product)){
+       !catalogOfferAvailable(product,plan,env)||!Object.hasOwn(stripeConfiguration(env).products,product)){
       fail(503,'checkout_unavailable');
     }
-    return json({product,...introOffer(plan,env),providerAvailabilityVerified:false});
+    return json({product,billingMode:env.STRIPE_LIVE==='true'?'live':'test',
+      recurringAmountMinor:plan.unitAmount,currency:plan.currency,interval:plan.interval,
+      termsUrl:plan.termsUrl,providerAvailabilityVerified:false});
   }
   if(url.pathname==='/webhook' && request.method==='POST'){
     const raw=await boundedText(request,262144);
