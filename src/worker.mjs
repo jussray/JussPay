@@ -179,10 +179,17 @@ async function siteBillingRequest(request,env,product,operation){
   if(operation==='membership'){
     const response=await routeUser(env,subject,'/entitlements',{});
     if(!response.ok)fail(503,'membership_unavailable');
-    const {entitlements}=await response.json();
-    const current=entitlements.find(row=>row.product===product&&row.entitlements.includes(entitlement));
-    return json({subject:input.subject,product,mode:'live',status:current?'active':'inactive',
-      ...(current?{paidThrough:new Date(current.until*1000).toISOString()}:{})});
+    const ledger=await response.json().catch(()=>null);
+    if(!Array.isArray(ledger?.entitlements))fail(503,'membership_unavailable');
+    const now=Math.floor(Date.now()/1000);
+    let paidThrough=0;
+    for(const row of ledger.entitlements){
+      if(row?.product!==product||!Array.isArray(row.entitlements)||!row.entitlements.includes(entitlement)||
+         !Number.isSafeInteger(row.until)||row.until<=now||row.until>253402300799)continue;
+      paidThrough=Math.max(paidThrough,row.until);
+    }
+    return json({subject:input.subject,product,mode:'live',status:paidThrough?'active':'inactive',
+      ...(paidThrough?{paidThrough:new Date(paidThrough*1000).toISOString()}:{})});
   }
   if(env.PAYMENTS_ENABLED!=='true'||env.APPROVED_REFUND_POLICY!=='account_hold')fail(503,'checkout_unavailable');
   const plan=plans(env)[product];
