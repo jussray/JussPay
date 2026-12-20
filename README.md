@@ -6,12 +6,21 @@
 
 **Licensing:** The [LICENSE](LICENSE) is a first-party proprietary rights notice for material owned by Juss & Co. Existing grants and third-party licenses remain effective; public source visibility is not an additional grant.
 
-**Payments and access:** JussPay is the billing infrastructure, not a general-purpose merchant of record or a grant of access to other products.  $1 first-month trial and introductory offer is authorized. New app subscriptions remain available when a standard recurring price, product terms, explicit renewal consent, provider-verified payment and product-specific entitlement delivery are approved. Separate retail and merchant lanes remain separate. Public demos, candidate CI and checkout redirects do not prove payment, settlement, receipt persistence or fulfillment.
+**Payments and access:** JussPay is the billing infrastructure, not a general-purpose merchant of record or a grant of access to other products. The $1 first-month introductory-offer policy is approved as a pricing rule, but that does not make an offer purchasable. The current 100%-traffic Worker version reports an empty APPROVED_PLANS map. Payment-related feature flags being true do not replace an approved product/price mapping, provider validation, verified webhook delivery, durable receipt, and product-specific entitlement. Until those gates pass, treat paid checkout and entitlement as unavailable/unverified. Separate retail and merchant lanes remain separate. Public demos, candidate CI and checkout redirects do not prove payment, settlement, receipt persistence or fulfillment.
 
 **Presentation:** The full-scene candidate preserves the original artwork and its aspect ratio. Production parity and rendered-browser verification remain separate release gates.
 
 
 Cloudflare Worker billing foundation for Juss&Co. **Infrastructure deployed; new payment activation remains disabled.** This repository implements payment orchestration and access records, not the applications themselves. Product attribution, approved offers, provider readiness, and verified fulfillment are separate release gates.
+
+## Current production reality (observed 2026-12-20)
+
+- Repository main: `ad6500220086ece2e6195be4f7bbdd8c4886452b`; the [Verify JussPay exact-head run](https://github.com/jussray/JussPay/actions/runs/50612353065) passed.
+- Cloudflare Worker version `b902b48a-17f8-41f8-b897-195a06503377` (version 167) is assigned 100% traffic. Its `RELEASE_SHA` matches the repository main SHA above.
+- The serving version has `APPROVED_PLANS={}`. Payment flags alone are not an approval or proof of a purchasable plan. No completed live checkout, settlement, receipt-to-entitlement, or fulfillment journey is established by this deployment readback.
+- Worker logs/traces observability is configured, but configuration is not proof that a request produced a trace. The latest 24-hour trace/event queries returned no matching JussPay events.
+
+This section is a dated observation, not a permanent guarantee. Re-read current main, serving deployment, provider configuration and end-to-end receipts before making a new launch or payment claim.
 
 ## Merchant boundaries
 
