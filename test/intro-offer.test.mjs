@@ -558,3 +558,37 @@ for(const [sku,renewal] of Object.entries({protect_one:499,protect_two:1900,prot
     }
   });
 }
+
+test('Sites membership selects only the latest valid unexpired entitlement for the verified subject',async()=>{
+  for(const [product,origin,entitlement] of [
+    ['promptos','https://promptos.foundercontrolroom.org','promptos.personal_prompts'],
+    ['chief','https://chief.jussco.chatgpt.site','chief.subscription']
+  ]){
+    const key='k'.repeat(48),subject='fixture-member',prefix=product.toUpperCase()+'_SITE_BILLING';
+    const s=scenario({live:true,liveIntroEnabled:false});
+    const now=Math.floor(Date.now()/1000);
+    const row=(until,code=entitlement,name=product)=>({product:name,entitlements:[code],until});
+    let ledger=Response.json({entitlements:[row(now-90),null,{product,entitlements:null,until:now+120},row(now+5),row(now+70),row(now+800,'wrong'),row(now+900,entitlement,'other'),row(''+(now+600)),row(1e16)]});
+    Object.assign(s.env,{[prefix+'_KEY']:key,[prefix+'_ENABLED']:'true',[prefix+'_ORIGIN']:origin,[prefix+'_ENTITLEMENT']:entitlement,
+      BILLING:{idFromName(name){assert.equal(name,'live:sites:'+product+':'+subject);return name},get(){return {fetch:async request=>{
+        assert.equal(new URL(request.url).pathname,'/entitlements');
+        assert.deepEqual(await request.json(),{subject:'sites:'+product+':'+subject});
+        return ledger;
+      }}}},
+      STRIPE_FETCH:async()=>{assert.fail('membership must not call Stripe')}
+    });
+    const read=()=>worker.fetch(new Request('https://billing.example/v1/'+product+'/membership',{method:'POST',
+      headers:{authorization:'Bearer '+key},body:JSON.stringify({product,subject})}),s.env);
+    const verified=await read();
+    assert.equal(verified.status,200);
+    assert.deepEqual(await verified.json(),{subject,product,mode:'live',status:'active',paidThrough:new Date((now+70)*1000).toISOString()});
+    ledger=Response.json({entitlements:[row(now),row(now-5),row(now+400,'wrong'),row(now+500,entitlement,'other')]});
+    assert.deepEqual(await (await read()).json(),{subject,product,mode:'live',status:'inactive'});
+    for(const bad of [Response.json({entitlements:{}}),new Response('not json'),new Response(null,{status:503})]){
+      ledger=bad;
+      const unavailable=await read();
+      assert.equal(unavailable.status,503);
+      assert.equal((await unavailable.json()).error,'membership_unavailable');
+    }
+  }
+});
