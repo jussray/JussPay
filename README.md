@@ -15,7 +15,7 @@ Cloudflare Worker billing foundation for Juss&Co. **Infrastructure deployed; new
 
 ## Current production reality (observed 2026-12-20)
 
-- Repository main: `ad6500220086ece2e6195be4f7bbdd8c4886452b`; the [Verify JussPay exact-head run](https://github.com/jussray/JussPay/actions/runs/50612353065) passed.
+- Application-code main at observation: `ad6500220086ece2e6195be4f7bbdd8c4886452b`; the [Verify JussPay exact-head run](https://github.com/jussray/JussPay/actions/runs/50612353065) passed. Later commits changed documentation only; compare the serving RELEASE_SHA to the application-code revision, not an automatically newer README-only HEAD.
 - Cloudflare Worker version `b902b48a-17f8-41f8-b897-195a06503377` (version 167) is assigned 100% traffic. Its `RELEASE_SHA` matches the repository main SHA above.
 - The serving version has `APPROVED_PLANS={}`. Payment flags alone are not an approval or proof of a purchasable plan. No completed live checkout, settlement, receipt-to-entitlement, or fulfillment journey is established by this deployment readback.
 - Worker logs/traces observability is configured, but configuration is not proof that a request produced a trace. The latest 24-hour trace/event queries returned no matching JussPay events.
