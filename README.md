@@ -6,7 +6,7 @@
 
 **Licensing:** The [LICENSE](LICENSE) is a first-party proprietary rights notice for material owned by Juss & Co. Existing grants and third-party licenses remain effective; public source visibility is not an additional grant.
 
-**Payments and access:** JussPay is the billing infrastructure, not a general-purpose merchant of record or a grant of access to other products. No $1 first-month trial or introductory offer is authorized. New app subscriptions remain unavailable until a standard recurring price, product terms, explicit renewal consent, provider-verified payment and product-specific entitlement delivery are approved. Separate retail and merchant lanes remain separate. Public demos, candidate CI and checkout redirects do not prove payment, settlement, receipt persistence or fulfillment.
+**Payments and access:** JussPay is the billing infrastructure, not a general-purpose merchant of record or a grant of access to other products.  $1 first-month trial and introductory offer is authorized. New app subscriptions remain available when a standard recurring price, product terms, explicit renewal consent, provider-verified payment and product-specific entitlement delivery are approved. Separate retail and merchant lanes remain separate. Public demos, candidate CI and checkout redirects do not prove payment, settlement, receipt persistence or fulfillment.
 
 **Presentation:** The full-scene candidate preserves the original artwork and its aspect ratio. Production parity and rendered-browser verification remain separate release gates.
 
@@ -15,7 +15,7 @@ Cloudflare Worker billing foundation for Juss&Co. **Infrastructure deployed; new
 
 ## Merchant boundaries
 
-The company and hair-store payment lanes remain isolated. StoryEngine is mapped only; TruthWeaver is sandbox-only; family-product billing and other unverified merchant relationships remain on hold. No fallback merchant is authorized. Deployment identity does not prove successful webhook delivery, durable receipt persistence, or a completed customer purchase. Verify each outcome independently before claiming production readiness.
+The company and hair-store payment lanes remain isolated. StoryEngine is mapped only; TruthWeaver is sandbox-only; family-product billing and other unverified merchant relationships remain on pending. No fallback merchant is authorized. Deployment identity does not prove successful webhook delivery, durable receipt persistence, or a completed customer purchase. Verify each outcome independently before claiming production readiness.
 
 ## Runtime contract
 
