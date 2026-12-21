@@ -17,15 +17,13 @@ test('founder pricing policy does not authorize a $1 first-month trial', () => {
   }
 });
 
-test('founder-approved production introductory switches stay on; preview stays off', () => {
-  // Ray 2026-12-18/20: production enablements ON by her order; deploys must
-  // not roll them back. Purchasability still gates on APPROVED_PLANS.
+test('production and preview introductory-offer switches remain off', () => {
   const production = wrangler.split('"previews"')[0];
   const preview = wrangler.slice(wrangler.indexOf('"previews"'));
-  assert.match(production, /"INTRODUCTORY_OFFERS_ENABLED": "true"/);
-  assert.match(production, /"LIVE_INTRODUCTORY_OFFERS_ENABLED": "true"/);
-  assert.match(preview, /"INTRODUCTORY_OFFERS_ENABLED": "false"/);
-  assert.match(preview, /"LIVE_INTRODUCTORY_OFFERS_ENABLED": "false"/);
+  for (const section of [production, preview]) {
+    assert.match(section, /"INTRODUCTORY_OFFERS_ENABLED": "false"/);
+    assert.match(section, /"LIVE_INTRODUCTORY_OFFERS_ENABLED": "false"/);
+  }
 });
 
 const standardPlan = Object.freeze({
