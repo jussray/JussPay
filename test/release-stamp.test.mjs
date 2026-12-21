@@ -5,12 +5,12 @@ import { stampReleaseConfig } from '../scripts/stamp-release.mjs';
 const SAMPLE = JSON.stringify({
   name:'jusspay',
   services:[{binding:'AUTH',service:'jusspay-auth'},{binding:'JBH_PRIVATE_WORKER',service:'jbh-private-payment-control'}],
-  vars:{STRIPE_LIVE:'false',PAYMENTS_ENABLED:'false',APPROVED_PLANS:'{}',JBH_ORDERS_ENABLED:'true',JBH_STRIPE_LIVE:'true',JBH_LIVE_CHARGES_APPROVED:'false',RELEASE_SHA:'f8872857fc6f020580d0a3b71b02a9b5d45c6ece'},
-  previews:{vars:{STRIPE_LIVE:'false',PAYMENTS_ENABLED:'false',JBH_ORDERS_ENABLED:'false',JBH_STRIPE_LIVE:'false',JBH_LIVE_CHARGES_APPROVED:'false',JBH_PRIVATE_RECEIPTS_ENABLED:'false',RELEASE_SHA:'preview-not-production'},durable_objects:{bindings:[{name:'JBH_ORDERS',class_name:'JbhOrderBook'}]}}
+  vars:{STRIPE_LIVE:'true',PAYMENTS_ENABLED:'true',INTRODUCTORY_OFFERS_ENABLED:'true',LIVE_INTRODUCTORY_OFFERS_ENABLED:'true',PROMPTOS_SITE_BILLING_ENABLED:'true',APPROVED_PLANS:'{}',JBH_ORDERS_ENABLED:'true',JBH_STRIPE_LIVE:'true',JBH_LIVE_CHARGES_APPROVED:'false',RELEASE_SHA:'f8872857fc6f020580d0a3b71b02a9b5d45c6ece'},
+  previews:{vars:{STRIPE_LIVE:'true',PAYMENTS_ENABLED:'true',INTRODUCTORY_OFFERS_ENABLED:'true',LIVE_INTRODUCTORY_OFFERS_ENABLED:'true',PROMPTOS_SITE_BILLING_ENABLED:'true',JBH_ORDERS_ENABLED:'false',JBH_STRIPE_LIVE:'false',JBH_LIVE_CHARGES_APPROVED:'false',JBH_PRIVATE_RECEIPTS_ENABLED:'false',RELEASE_SHA:'preview-not-production'},durable_objects:{bindings:[{name:'JBH_ORDERS',class_name:'JbhOrderBook'}]}}
 });
 const SHA='7519f3231f567d6aac5cae6beb6abc2097a13152';
 
-test('stamps exact build commit but preserves bindings, payment locks and isolated preview',()=>{
+test('stamps exact build commit but preserves bindings, founder-approved switches and isolated preview',()=>{
   const before=JSON.parse(SAMPLE);
   const stamped=JSON.parse(stampReleaseConfig(SAMPLE,SHA));
   assert.equal(stamped.vars.RELEASE_SHA,SHA);
@@ -23,7 +23,7 @@ test('rejects missing, abbreviated, malformed or forged commit ids',()=>{
 });
 test('refuses a production config with live charging enabled',()=>{
   const config=JSON.parse(SAMPLE);config.vars.JBH_LIVE_CHARGES_APPROVED='true';
-  assert.throws(()=>stampReleaseConfig(JSON.stringify(config),SHA),/payment/);
+  assert.throws(()=>stampReleaseConfig(JSON.stringify(config),SHA),/founder-approved/);
 });
 test('refuses a preview with live payments enabled or production services',()=>{
   const config=JSON.parse(SAMPLE);config.previews.vars.JBH_STRIPE_LIVE='true';
@@ -44,13 +44,19 @@ test('stamping cannot overwrite independently administered payment secrets',()=>
 
 test('nested bindings and name references cannot declare payment authority',()=>{for(const name of ['JBH_FOUNDER_LIVE_APPROVAL','JBH_LIVE_EMERGENCY_STATE']){const cfg=JSON.parse(SAMPLE);cfg.env={nested:{bindings:[{name}]}};assert.throws(()=>stampReleaseConfig(JSON.stringify(cfg),SHA),/Runtime payment authority/);cfg.env={nested:{bindings:[{[name]:'false'}]}};assert.throws(()=>stampReleaseConfig(JSON.stringify(cfg),SHA),/Runtime payment authority/);}});
 
-test('release stamp requires explicit disabled checkout in production and preview',()=>{
-  for(const scope of ['production','preview']){
-    for(const value of [undefined,'true','TRUE','']){
+test('release stamp refuses to flip a founder-approved production switch off',()=>{
+  for(const key of ['STRIPE_LIVE','PAYMENTS_ENABLED','INTRODUCTORY_OFFERS_ENABLED','LIVE_INTRODUCTORY_OFFERS_ENABLED','PROMPTOS_SITE_BILLING_ENABLED']){
+    for(const value of [undefined,'false','TRUE','']){
       const config=JSON.parse(SAMPLE);
-      const vars=scope==='production'?config.vars:config.previews.vars;
-      if(value===undefined)delete vars.PAYMENTS_ENABLED;else vars.PAYMENTS_ENABLED=value;
-      assert.throws(()=>stampReleaseConfig(JSON.stringify(config),SHA),/payment|preview/i);
+      if(value===undefined)delete config.vars[key];else config.vars[key]=value;
+      assert.throws(()=>stampReleaseConfig(JSON.stringify(config),SHA),/founder-approved/i);
     }
+  }
+});
+test('release stamp requires explicit disabled checkout in preview',()=>{
+  for(const value of [undefined,'true','TRUE','']){
+    const config=JSON.parse(SAMPLE);
+    if(value===undefined)delete config.previews.vars.PAYMENTS_ENABLED;else config.previews.vars.PAYMENTS_ENABLED=value;
+    assert.throws(()=>stampReleaseConfig(JSON.stringify(config),SHA),/preview/i);
   }
 });

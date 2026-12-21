@@ -16,10 +16,18 @@ export function stampReleaseConfig(raw, sha) {
       .some(([key, item]) => JBH_RUNTIME_AUTHORITY_NAMES.includes(key) || declaresRuntimeAuthority(item)));
   };
   if (declaresRuntimeAuthority(cfg)) throw new Error('Runtime payment authority must not be declared in release config');
+  // Founder-approved enablement (Ray, 2026-12-18; reaffirmed 2026-12-20:
+  // "stop flipping my switches"): these five production switches are ON by
+  // her order. A deploy must preserve them; stamping refuses any config
+  // that would roll one back to false. APPROVED_PLANS stays the separate
+  // purchasability gate and JBH live charges stay separately approved.
+  const FOUNDER_APPROVED_ON = ['STRIPE_LIVE', 'PAYMENTS_ENABLED',
+    'INTRODUCTORY_OFFERS_ENABLED', 'LIVE_INTRODUCTORY_OFFERS_ENABLED',
+    'PROMPTOS_SITE_BILLING_ENABLED'];
   if (!cfg?.vars || cfg.name !== 'jusspay' ||
-      cfg.vars.JBH_LIVE_CHARGES_APPROVED !== 'false' || cfg.vars.STRIPE_LIVE !== 'false' ||
-      cfg.vars.PAYMENTS_ENABLED !== 'false') {
-    throw new Error('Refusing to stamp unsafe production payment settings');
+      cfg.vars.JBH_LIVE_CHARGES_APPROVED !== 'false' ||
+      FOUNDER_APPROVED_ON.some(key => cfg.vars[key] !== 'true')) {
+    throw new Error('Refusing to stamp production settings that flip a founder-approved switch off');
   }
   const preview = cfg.previews;
   if (!preview?.vars || preview.services ||
