@@ -6,7 +6,7 @@
 
 **Path A, available without Cloudflare beta:** A standalone Worker creates one-time Stripe Checkout sessions for a merchant-configured `STRIPE_PRICE_ID`. It generates a cryptographically random API key, returns it only to the purchaser, stores only its SHA-256 hash in a dedicated D1 database, and grants `CREDITS_PER_PURCHASE` credits only after a **verified Stripe webhook** matches an approved positive amount and currency AND a Stripe API lookup confirms the expected one-time Price/quantity. Checkout also preflights the Stripe Price before creating a session. Subsequent paid API requests consume one credit atomically. Signature timestamp protection, replay-safe activation, and refund/dispute revocation (including out-of-order events) are included.
 
-**Path B, reserved for later:** Cloudflare Monetization Gateway x402 per-request billing can be added **only after approval**. The gateway remains in closed beta, and origin verification of signed `PAYMENT-CONTEXT` is mandatory. This starter intentionally does not trust or accept any `PAYMENT-CONTEXT` header. Never enable a bare 402 header and call it paid access.
+**Path B, founder-approved pricing; activation held:** Cloudflare Monetization Gateway x402 per-request billing has a separate, paid-only fixed-price policy (25, 50, 75, or 100 US cents per request). A public price metadata endpoint and disabled exact-rule planner are implemented; no paid resource route is mounted. The gateway remains in closed beta, and origin verification of signed `PAYMENT-CONTEXT` is mandatory. This starter intentionally does not trust or accept any `PAYMENT-CONTEXT` header. Never enable a bare 402 header and call it paid access.
 
 ### Critical scope protection
 
@@ -14,6 +14,30 @@
 - Existing public homepages remain public; all existing private apps stay behind their own existing auth and Cloudflare Access configurations.
 - No user, teen, customer, journal, admin, or checkout data copied into this service.
 - This example sells only *future non-sensitive API products*, not general public search indexing or crawling rights. Non-paying ordinary crawlers are not billed by Stripe automatically.
+
+## Native Gateway everyday-user pricing
+
+| Tier | USD per eligible request | Atomic units (6 decimals) |
+|---|---:|---:|
+| Basic | $0.25 | 250000 |
+| Standard | $0.50 | 500000 |
+| Advanced | $0.75 | 750000 |
+| Premium | $1.00 | 1000000 |
+
+No free monetization tier. Enterprise pricing is separate and outside this policy.
+This is a per-resource x402 charge, not a $1 first-month subscription promotion,
+Stripe credit-pack amount, or permission to charge public homepages or existing free app features.
+`GET /api/gateway/pricing` exposes price metadata only. `planGatewayRules` in
+`src/gateway-pricing.mjs` generates disabled exact rules solely for explicitly selected
+GET resources under the proposed dedicated `paid.jussco.company/api/gateway/resources/` namespace.
+It requires an approved receiving wallet and resource-to-tier mapping; neither is seeded.
+Never replace an existing ruleset by blindly deploying the generated plan.
+`assertVerifiedGatewayPrice` checks already-verified authorization claims against the exact resource
+and amount. It does not validate JWT signatures or prove payment settlement. Do not mount a
+paid route until pinned-JWKS verification, isolated origin access, genuine content,
+provider settlement evidence and JussPay reconciliation have been built and reviewed.
+Use Gateway settlement receipts for JussPay reconciliation; never grant a Stripe credit or
+entitlement from an authorization header. No account or payment activation is implied.
 
 ## Safe rollout steps
 
@@ -32,6 +56,7 @@
 
 | Endpoint | Purpose |
 |---|---|
+| `GET /api/gateway/pricing` | Native Gateway paid-only pricing metadata; not a checkout or paid resource |
 | `GET /health` | Liveness (does not reveal secrets) |
 | `GET /` | Demonstration of creating Checkout session |
 | `POST /api/checkout` | Returns a Stripe checkout URL and one-time-view API key |
