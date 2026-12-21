@@ -6,7 +6,7 @@ const SAMPLE = JSON.stringify({
   name:'jusspay',
   services:[{binding:'AUTH',service:'jusspay-auth'},{binding:'JBH_PRIVATE_WORKER',service:'jbh-private-payment-control'}],
   vars:{STRIPE_LIVE:'true',PAYMENTS_ENABLED:'true',INTRODUCTORY_OFFERS_ENABLED:'true',LIVE_INTRODUCTORY_OFFERS_ENABLED:'true',PROMPTOS_SITE_BILLING_ENABLED:'true',APPROVED_PLANS:'{}',JBH_ORDERS_ENABLED:'true',JBH_STRIPE_LIVE:'true',JBH_LIVE_CHARGES_APPROVED:'false',RELEASE_SHA:'f8872857fc6f020580d0a3b71b02a9b5d45c6ece'},
-  previews:{vars:{STRIPE_LIVE:'true',PAYMENTS_ENABLED:'true',INTRODUCTORY_OFFERS_ENABLED:'true',LIVE_INTRODUCTORY_OFFERS_ENABLED:'true',PROMPTOS_SITE_BILLING_ENABLED:'true',JBH_ORDERS_ENABLED:'false',JBH_STRIPE_LIVE:'false',JBH_LIVE_CHARGES_APPROVED:'false',JBH_PRIVATE_RECEIPTS_ENABLED:'false',RELEASE_SHA:'preview-not-production'},durable_objects:{bindings:[{name:'JBH_ORDERS',class_name:'JbhOrderBook'}]}}
+  previews:{vars:{STRIPE_LIVE:'false',PAYMENTS_ENABLED:'false',JBH_ORDERS_ENABLED:'false',JBH_STRIPE_LIVE:'false',JBH_LIVE_CHARGES_APPROVED:'false',JBH_PRIVATE_RECEIPTS_ENABLED:'false',RELEASE_SHA:'preview-not-production'},durable_objects:{bindings:[{name:'JBH_ORDERS',class_name:'JbhOrderBook'}]}}
 });
 const SHA='7519f3231f567d6aac5cae6beb6abc2097a13152';
 
