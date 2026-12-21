@@ -68,7 +68,7 @@ test('production deployment config preserves the live webhook path without autho
   assert.match(productionConfig, /"JBH_STRIPE_LIVE":\s*"true"/);
   assert.match(productionConfig, /"JBH_LIVE_CHARGES_APPROVED":\s*"false"/);
   assert.match(productionConfig, /"JBH_STOREFRONT_ORIGIN":\s*"https:\/\/jussbeautifulhair\.com"/);
-  assert.match(productionConfig, /"STRIPE_LIVE":\s*"true"/); // founder-approved ON (Ray 2026-12-18/20)
+  assert.equal(JSON.parse(productionConfig).vars.STRIPE_LIVE, undefined);
   assert.match(productionConfig, /"APPROVED_PLANS":\s*"\{\}"/);
 });
 
@@ -119,8 +119,8 @@ test('JussPay previews enable persisted full-sample logs, traces, and issue dete
   });
   assert.equal(Object.hasOwn(runtime, 'observability'), false,
     'Preview-only observability must not silently change production telemetry');
-  assert.equal(runtime.vars.STRIPE_LIVE, 'true'); // founder-approved ON
-  assert.equal(runtime.vars.PAYMENTS_ENABLED, 'true'); // founder-approved ON
+  assert.equal(runtime.vars.STRIPE_LIVE, undefined);
+  assert.equal(runtime.vars.PAYMENTS_ENABLED, undefined);
   assert.equal(runtime.previews.vars.STRIPE_LIVE, 'false');
   assert.equal(runtime.previews.vars.PAYMENTS_ENABLED, 'false');
 });
