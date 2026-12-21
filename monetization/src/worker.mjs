@@ -4,6 +4,8 @@
  * This is deliberately NOT a proxy for existing apps, site routes or checkout.
  */
 
+import { gatewayPriceCatalog } from './gateway-pricing.mjs';
+
 const encoder = new TextEncoder();
 const JSON_HEADERS = { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff" };
 const MAX_BODY_BYTES = 128_000;
@@ -248,6 +250,7 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     try {
+      if (request.method === 'GET' && url.pathname === '/api/gateway/pricing') return json({ ...gatewayPriceCatalog(), activation: 'not_active' });
       if (request.method === 'GET' && url.pathname === '/health') return json({ ok: true, service: 'jussco-paid-api', mode: 'stripe-prepaid' });
       if (request.method === 'GET' && url.pathname === '/') return html(HOME);
       if (request.method === 'GET' && url.pathname === '/success') return html('<!doctype html><html><meta charset="utf-8"><title>Checkout completed</title><main><h1>Checkout submitted</h1><p>Payment may still be processing. Use the API key you saved before payment to check your credit balance.</p><p><a href="/">Back</a></p></main></html>');
