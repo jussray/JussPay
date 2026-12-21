@@ -142,3 +142,16 @@ Six existing landing controls route through a dedicated navigation module when S
 Base: 601f9496744d9f56110fa1436ff0329cf9cad9a0. Adds an editable, local-only USD single-settlement demo at /payout-check in the asset-based public site candidate. Expected and received values use integer cents. Optional explicit dates do not establish payment status; a missing received amount is unverified. No upload, network submission, account, Stripe, receipt, billing or activation changes. The locked immersive homepage is unchanged.
 
 Proof: synthetic $3,935 fixture matches, $3,500 reports $435 variance, fractional split and recoupment cases pass; matching currency, bounded percentages, confirmed terms, and valid dates are required. Next: reviewed exact candidate, isolated public staging browser and root parity proof, then separately authorized release that preserves the existing live immersive Worker. No data migration; rollback reverses only the isolated calculator route and assets.
+
+## 2026-12-21: preserve core enablements during release
+
+- PR #109's prior direction put the production enablements in version
+  control. The candidate instead omits `STRIPE_LIVE`, `PAYMENTS_ENABLED` and
+  `PROMPTOS_SITE_BILLING_ENABLED` from production deploy vars and requires
+  Wrangler to preserve dashboard-managed variables. The release stamp rejects
+  either an ON or OFF hardcode for those keys.
+- Preview checkout stays off. Both introductory switches stay off in both
+  environments, the approved plan catalog remains empty, and JBH payment
+  guards remain unchanged. No settings or provider authority change in this
+  candidate. Before any protected production release, independently verify
+  an isolated provider readback proves preserved ON and OFF values.

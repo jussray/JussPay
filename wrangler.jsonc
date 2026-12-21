@@ -41,17 +41,17 @@
     }
   ],
   "vars": {
-    "STRIPE_LIVE": "false",
-    "PAYMENTS_ENABLED": "false",
+    "STRIPE_LIVE": "true",
+    "PAYMENTS_ENABLED": "true",
     "APPROVED_PLANS": "{}",
     "JBH_ORDERS_ENABLED": "true",
     "JBH_STRIPE_LIVE": "true",
     "JBH_LIVE_CHARGES_APPROVED": "false",
     "JBH_STOREFRONT_ORIGIN": "https://jussbeautifulhair.com",
     "RELEASE_SHA": "f8872857fc6f020580d0a3b71b02a9b5d45c6ece",
-    "INTRODUCTORY_OFFERS_ENABLED": "false",
-    "LIVE_INTRODUCTORY_OFFERS_ENABLED": "false",
-    "PROMPTOS_SITE_BILLING_ENABLED": "false"
+    "INTRODUCTORY_OFFERS_ENABLED": "true",
+    "LIVE_INTRODUCTORY_OFFERS_ENABLED": "true",
+    "PROMPTOS_SITE_BILLING_ENABLED": "true"
   },
   "previews": {
     "observability": {

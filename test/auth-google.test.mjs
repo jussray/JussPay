@@ -147,9 +147,9 @@ test('Wrangler declares private JussPay AUTH without enabling public billing',()
   const authWorker=JSON.parse(readFileSync(new URL('../wrangler.auth.jsonc',import.meta.url),'utf8'));
   assert(worker.services.some(b=>b.binding==='AUTH'&&b.service==='jusspay-auth'));
   assert.equal(worker.workers_dev,false);
-  assert.equal(worker.vars.STRIPE_LIVE,'false');
-  assert.equal(worker.vars.INTRODUCTORY_OFFERS_ENABLED,'false');
-  assert.equal(worker.vars.PAYMENTS_ENABLED,'false');
+  assert.equal(worker.vars.STRIPE_LIVE,'true'); // founder-approved ON (Ray 2026-12-18/20)
+  assert.equal(worker.vars.INTRODUCTORY_OFFERS_ENABLED,'true'); // founder-approved ON (Ray 2026-12-18/20)
+  assert.equal(worker.vars.PAYMENTS_ENABLED,'true'); // founder-approved ON (Ray 2026-12-18/20)
   assert.equal(authWorker.workers_dev,false);
   assert.equal(authWorker.preview_urls,false);
   assert.equal(authWorker.vars.PROMPTOS_GOOGLE_CLIENT_ID,clientId);
