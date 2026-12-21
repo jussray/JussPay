@@ -32,7 +32,7 @@ export function planGatewayRules({ wallet, resources } = {}) {
     throw new Error('An approved receiving wallet is required');
   if (!Array.isArray(resources) || resources.length === 0) throw new Error('Approved resources required');
   const seen = new Set();
-  return { rules: resources.map(resource => {
+  return { rules: Array.from(resources, resource => {
     if (!resource || !allowedPath(resource.path) || seen.has(resource.path))
       throw new Error('Resource must be unique and within the isolated paid API namespace');
     seen.add(resource.path);

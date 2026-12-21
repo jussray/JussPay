@@ -27,6 +27,10 @@ test('no wallet, zero address, missing resources, duplicated resources or existi
   for (const resources of [[],undefined,[resource,resource], ['/'], [null], ...['/','/api/checkout','/api/premium/example','/api/gateway/resources/*','/api/gateway/resources/../admin','/api/gateway/resources/x?free=1','/api/gateway/resources/x" or true','/api/gateway/resources/a%2fb'].map(path=>[{path,tier:'basic'}])])
     assert.throws(()=>planGatewayRules({wallet,resources}));
 });
+test('a sparse resource list is rejected instead of emitting a null rule', () => {
+  assert.throws(() => planGatewayRules({wallet, resources: new Array(1)}), /Resource must be unique/);
+  assert.throws(() => planGatewayRules({wallet, resources: [resource, , {...resource, path: resource.path + '-second'}]}), /Resource must be unique/);
+});
 test('verified claims must match exact resource and price; no zero or partial settlement', () => {
   const claims = {scheme:'exact',amount:'250000',aud:'https://paid.jussco.company'+resource.path};
   assert.equal(assertVerifiedGatewayPrice(claims,resource).cents,25);
