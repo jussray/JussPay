@@ -1,0 +1,10 @@
+{
+  "name": "jusspay-site-auth-supabase-sandbox",
+  "main": "src/auth-sandbox-supabase.mjs",
+  "compatibility_date": "2026-11-05",
+  "workers_dev": false,
+  "preview_urls": false,
+  "vars": {
+    "SANDBOX_SUPABASE_IDENTITY_APPROVED": "false"
+  }
+}
