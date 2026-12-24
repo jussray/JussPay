@@ -19,7 +19,7 @@ function scenario(overrides={}){
   env.APPROVED_PLANS=JSON.stringify({chief:plan});
   env.INTRODUCTORY_OFFERS_ENABLED='true';
   const calls=[];
-  const session={id:'cs_fixture',customer:'cus_example',status:'open',mode:'subscription',livemode:false,
+  const session={id:'cs_fixture',customer:'cus_example',client_reference_id:'person-a',metadata:{jusspay_product:'chief'},status:'open',mode:'subscription',livemode:false,
     amount_total:100,billing_address_collection:'required',automatic_tax:{enabled:true,status:'requires_location_inputs'},
     url:'https://checkout.stripe.com/c/fixture',...overrides.session};
   env.STRIPE_FETCH=async(url,request={})=>{
