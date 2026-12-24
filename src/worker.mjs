@@ -530,6 +530,12 @@ export class BillingAccount {
        fail(503,'introductory_checkout_total_mismatch');
     if(!validAutomaticTax(s))fail(503,'checkout_tax_configuration_mismatch');
     if(!validCheckoutDestination(s))fail(503,'checkout_destination_invalid');
+    // The provider response must describe this exact server-authored checkout
+    // before its destination or identity can be exposed or persisted.
+    if(s.customer!==customer||s.client_reference_id!==input.subject)fail(403,'checkout_identity_mismatch');
+    if(s.mode!=='subscription'||s.livemode!==(this.env.STRIPE_LIVE==='true')||
+       s.status!=='open'||s.metadata?.jusspay_product!==input.product)
+      fail(503,'checkout_context_mismatch');
     if(p.intro){
       // Consent receipt and session identity must be recorded together.
       await this.state.storage.transaction(async txn=>{
