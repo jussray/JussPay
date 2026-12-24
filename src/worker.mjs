@@ -110,6 +110,17 @@ function requiresIntro(env){
 export function introOffer(plan,env){
   return {billingMode:env.STRIPE_LIVE==='true'?'live':'test',firstInvoiceAmountMinor:100,renewalAmountMinor:plan.unitAmount,currency:'usd',interval:'month',termsUrl:plan.termsUrl,providerAvailabilityVerified:false};
 }
+// Both a newly created session and a reused open session must be a
+// real Stripe-hosted destination before it is returned to the caller.
+function validCheckoutDestination(session){
+  if(typeof session?.id!=='string'||!/^cs_[A-Za-z0-9_]{1,256}$/.test(session.id)||
+     typeof session.url!=='string'||!session.url.startsWith('https://checkout.stripe.com/')||
+     /[\x00-\x20\x7f]/.test(session.url))return false;
+  try{
+    const url=new URL(session.url);
+    return url.origin==='https://checkout.stripe.com'&&!url.username&&!url.password&&url.pathname!=='/';
+  }catch{return false;}
+}
 function validIntroCheckout(session,env){
   return session.mode==='subscription' && session.livemode===(env.STRIPE_LIVE==='true') &&
     session.amount_total===100 && typeof session.url==='string' &&
@@ -474,12 +485,14 @@ export class BillingAccount {
     if(attempt&&!attempt.id&&(!attempt.key||attempt.fingerprint!==fingerprint||!Number.isSafeInteger(attempt.createdAt)||Date.now()-attempt.createdAt>23*60*60*1000||attempt.createdAt>Date.now()))fail(409,'checkout_reconciliation_required');
     if(attempt?.id){
       const session=await stripe(this.env,`checkout/sessions/${encodeURIComponent(attempt.id)}`);
+      if(session.id!==attempt.id)fail(503,'checkout_session_mismatch');
       if(session.customer!==customer)fail(403,'checkout_identity_mismatch');
       if(session.status==='open'){
         if(attempt.fingerprint===fingerprint){
           if(p.intro&&!validIntroCheckout(session,this.env))
             fail(503,'introductory_checkout_total_mismatch');
           if(!validAutomaticTax(session))fail(503,'checkout_tax_configuration_mismatch');
+          if(!validCheckoutDestination(session))fail(503,'checkout_destination_invalid');
           return json({url:session.url,checkoutSessionId:session.id,...(p.intro?introOffer(p,this.env):{})});
         }
         await stripe(this.env,`checkout/sessions/${encodeURIComponent(attempt.id)}/expire`,'POST',{},`expire-${attempt.key||attempt.id}`);
@@ -516,6 +529,7 @@ export class BillingAccount {
     if(p.intro && !validIntroCheckout(s,this.env))
        fail(503,'introductory_checkout_total_mismatch');
     if(!validAutomaticTax(s))fail(503,'checkout_tax_configuration_mismatch');
+    if(!validCheckoutDestination(s))fail(503,'checkout_destination_invalid');
     if(p.intro){
       // Consent receipt and session identity must be recorded together.
       await this.state.storage.transaction(async txn=>{
