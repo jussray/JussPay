@@ -100,3 +100,56 @@ test('live purchase preflight requires active live Stripe Tax before customer cr
     assert.deepEqual(calls.map(x=>x.path),['/v1/account']);
   }
 });
+
+// Only synthetic Stripe responses are used; no provider calls or charges.
+function overrideCheckoutReply(f,path,changes){
+  const original=f.env.STRIPE_FETCH;
+  f.env.STRIPE_FETCH=async(url,options)=>{
+    const response=await original(url,options);
+    if(new URL(url).pathname!==path)return response;
+    return Response.json({...await response.json(),...changes});
+  };
+}
+async function seedOpenCheckout(f){
+  const fingerprint=await (await import('../src/worker.mjs')).digest(JSON.stringify([plan.priceId,plan.unitAmount,plan.currency,plan.interval,plan.entitlements,plan.termsUrl,f.env.APP_ORIGIN,'automatic_tax_v1']));
+  await f.state.storage.put('customer','cus_one');
+  await f.state.storage.put('checkout:promptos',{id:'cs_old',key:'prior-attempt',fingerprint,createdAt:Date.now()});
+  f.setSession('open');
+}
+test('standard checkout never returns an untrusted provider destination or malformed session ID',async()=>{
+  for(const change of [{url:'https://checkout.stripe.com.evil.example/c/fixture'},
+    {url:'https://checkout.stripe.com@evil.example/c/fixture'}, {url:'http://checkout.stripe.com/c/fixture'},
+    {url:null},{id:'not_a_checkout_session'},{id:null}]){
+    const f=endpointFixture();await f.state.storage.put('customer','cus_one');
+    overrideCheckoutReply(f,'/v1/checkout/sessions',change);
+    for(let i=0;i<2;i++){
+      const r=await f.checkout();assert.equal(r.status,503);
+      assert.deepEqual(await r.json(),{error:'checkout_destination_invalid'});
+      const attempt=await f.state.storage.get('checkout:promptos');assert.ok(attempt.key);assert.equal(attempt.id,undefined);
+      assert.deepEqual(await f.billing.readEntitlements(),[]);
+    }
+    const keys=f.calls.filter(x=>x.path==='/v1/checkout/sessions').map(x=>x.key);
+    assert.equal(keys.length,2);assert.equal(keys[0],keys[1]);
+  }
+});
+test('open checkout reuse rejects a wrong destination without replacing the existing attempt',async()=>{
+  const f=endpointFixture();await seedOpenCheckout(f);
+  overrideCheckoutReply(f,'/v1/checkout/sessions/cs_old',{url:'https://evil.example/c/fixture',automatic_tax:{enabled:true,status:'requires_location_inputs'},billing_address_collection:'required'});
+  const r=await f.checkout();assert.equal(r.status,503);assert.deepEqual(await r.json(),{error:'checkout_destination_invalid'});
+  assert.equal((await f.state.storage.get('checkout:promptos')).id,'cs_old');
+  assert.ok(!f.calls.some(x=>x.method==='POST'));assert.deepEqual(await f.billing.readEntitlements(),[]);
+});
+test('open checkout reuse rejects a provider reply for a different session',async()=>{
+  const f=endpointFixture();await seedOpenCheckout(f);
+  overrideCheckoutReply(f,'/v1/checkout/sessions/cs_old',{id:'cs_other',url:'https://checkout.stripe.com/c/fixture',automatic_tax:{enabled:true,status:'requires_location_inputs'},billing_address_collection:'required'});
+  const r=await f.checkout();assert.equal(r.status,503);assert.deepEqual(await r.json(),{error:'checkout_session_mismatch'});
+  assert.equal((await f.state.storage.get('checkout:promptos')).id,'cs_old');
+  assert.ok(!f.calls.some(x=>x.method==='POST'));
+});
+test('open checkout reuse preserves the exact approved Stripe-hosted URL and session',async()=>{
+  const f=endpointFixture();await seedOpenCheckout(f);
+  const url='https://checkout.stripe.com/c/pay/cs_old#hosted-fragment';
+  overrideCheckoutReply(f,'/v1/checkout/sessions/cs_old',{url,automatic_tax:{enabled:true,status:'requires_location_inputs'},billing_address_collection:'required'});
+  const r=await f.checkout();assert.equal(r.status,200);assert.deepEqual(await r.json(),{url,checkoutSessionId:'cs_old'});
+  assert.ok(!f.calls.some(x=>x.method==='POST'));assert.deepEqual(await f.billing.readEntitlements(),[]);
+});
