@@ -65,7 +65,7 @@ function scenario({intro=plan.intro,introEnabled=true,liveIntroEnabled=true,rene
       id:'cs_intro',customer:'cus_persona',status:'open',mode:'subscription',
       livemode:live,amount_total:100,automatic_tax:{enabled:true,status:'requires_location_inputs'},billing_address_collection:'required',url:'https://checkout.stripe.com/c/test_intro'
     });
-    if(path==='/v1/checkout/sessions')return Response.json({id:'cs_intro',mode:'subscription',
+    if(path==='/v1/checkout/sessions')return Response.json({id:'cs_intro',mode:'subscription',customer:'cus_persona',status:'open',client_reference_id:params.get('client_reference_id'),metadata:{jusspay_product:sku},
       livemode:live,amount_total:sessionTotal,automatic_tax:{enabled:true,status:'requires_location_inputs'},billing_address_collection:'required',url:'https://checkout.stripe.com/c/test_intro'});
     if(path==='/v1/subscriptions/sub_intro')return Response.json({
       id:'sub_intro',customer:'cus_persona',status:'active',latest_invoice:latestInvoice,automatic_tax:{enabled:true},
