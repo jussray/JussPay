@@ -185,3 +185,67 @@ test('legacy provider PaymentIntent and tax amount format supported; current mar
     const s=scenario(options);await s.checkout();s.paid();await s.ev();assert.deepEqual(await s.billing.readEntitlements(),[]);
   }
 });
+
+test('FCR receipt binds exact provider account, product and mode; current config drift never grants it',async()=>{
+  const s=scenario({live:false});await s.checkout();s.paid();await s.ev();
+  const receipt=await s.state.storage.get('introVerified:sub_fcrfixture');
+  assert.equal(receipt.stripeAccountId,'acct_fcrsandboxfixture');
+  assert.equal(receipt.stripeProductId,'prod_fcrsandboxfixture');
+  assert.equal(receipt.stripeLivemode,false);
+  const cfg=JSON.parse(s.env.TEST_STRIPE_CONFIG);
+  for(const changed of [{...cfg,accountId:'acct_otherfixture'},{...cfg,products:{fcr:'prod_otherfixture'}}]){
+    s.env.TEST_STRIPE_CONFIG=JSON.stringify(changed);
+    assert.deepEqual(await s.billing.readEntitlements(),[]);
+  }
+  s.env.TEST_STRIPE_CONFIG=JSON.stringify(cfg);
+  assert.equal((await s.billing.readEntitlements()).length,1);
+});
+
+
+const stripContext=r=>{const copy={...r};for(const k of ['stripeAccountId','stripeProductId','stripeLivemode'])delete copy[k];return copy;};
+test('current credential authenticating another merchant, wrong mode or contradictory receipt context denies FCR',async()=>{
+  const s=scenario();await s.checkout();s.paid();await s.ev();
+  const receipt=await s.state.storage.get('introVerified:sub_fcrfixture');
+  const original=s.env.STRIPE_FETCH;
+  s.env.STRIPE_FETCH=async(url,init)=>new URL(url).pathname==='/v1/account'?
+    Response.json({id:'acct_otherfixture',charges_enabled:true,details_submitted:true}):original(url,init);
+  assert.deepEqual(await s.billing.readEntitlements(),[]);assert.equal((await s.bridge()).status,503);
+  s.env.STRIPE_FETCH=original;
+  for(const patch of [{stripeLivemode:false},{stripeAccountId:'acct_otherfixture'},{stripeProductId:'prod_otherfixture'}]){
+    await s.state.storage.put('introVerified:sub_fcrfixture',{...receipt,...patch});
+    assert.deepEqual(await s.billing.readEntitlements(),[]);
+    await s.ev();
+    const persisted=await s.state.storage.get('introVerified:sub_fcrfixture');
+    assert.deepEqual(persisted,{...receipt,...patch});
+    assert.deepEqual(await s.billing.readEntitlements(),[]);
+  }
+});
+test('entirely unbound legacy receipt first denies access, then can requalify only via exact original authenticated provider proof',async()=>{
+  const s=scenario();await s.checkout();s.paid();await s.ev();
+  const original=await s.state.storage.get('introVerified:sub_fcrfixture');
+  const consent=await s.state.storage.get('introConsent:fcr');
+  await s.state.storage.put('introVerified:sub_fcrfixture',stripContext(original));
+  await s.state.storage.put('introConsent:fcr',stripContext(consent));
+  assert.deepEqual(await s.billing.readEntitlements(),[]);
+  const before=s.calls.length;await s.ev();
+  const checks=s.calls.slice(before).map(c=>c.pathname);
+  for(const path of ['/v1/account','/v1/checkout/sessions/'+s.sessionId,'/v1/invoices/in_fcrfirst','/v1/payment_intents/pi_fcrfirst'])assert(checks.includes(path),path);
+  assert.deepEqual(await s.state.storage.get('introVerified:sub_fcrfixture'),original);
+  assert.deepEqual(await s.state.storage.get('introConsent:fcr'),consent);
+  assert.equal((await (await s.bridge()).json()).paidThrough,firstEnd);
+});
+test('partial legacy context, missing proof or unverified later renewal history never rebinds',async()=>{
+  for(const defect of ['partial','wrong intent','renewal history','wrong consent context']){
+    const s=scenario();await s.checkout();s.paid();await s.ev();
+    const original=await s.state.storage.get('introVerified:sub_fcrfixture');
+    const consent=await s.state.storage.get('introConsent:fcr');
+    const legacy=stripContext(original);
+    if(defect==='partial')legacy.stripeAccountId=original.stripeAccountId;
+    if(defect==='wrong intent')legacy.firstPaymentIntentId='pi_other';
+    if(defect==='renewal history'){legacy.paidUntil=renewalEnd;legacy.renewalInvoiceId='in_fcrrenewal';}
+    await s.state.storage.put('introVerified:sub_fcrfixture',legacy);
+    await s.state.storage.put('introConsent:fcr',defect==='wrong consent context'?{...consent,stripeProductId:'prod_other'}:stripContext(consent));
+    await s.ev();assert.deepEqual(await s.state.storage.get('introVerified:sub_fcrfixture'),legacy);
+    assert.deepEqual(await s.billing.readEntitlements(),[]);
+  }
+});

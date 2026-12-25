@@ -50,13 +50,26 @@ export function validFcrExclusiveConsent(value,p){
     value.firstInvoiceSubtotalMinor===100&&value.renewalSubtotalMinor===1500&&value.interval==='month'&&
     value.termsUrl===p.termsUrl&&value.taxBehavior==='exclusive'&&value.acceptsTaxAdded===true;
 }
-export function fcrConsentReceipt(s,p,customer,subject){
-  return {session:s.id,customer,subject,priceId:p.priceId,couponId:p.intro.couponId,
+// These fields are derived only from the authenticated provider account and
+// explicitly approved product mapping, never from customer request input.
+export function validFcrProviderContext(c){
+  return !!c&&/^acct_[A-Za-z0-9]+$/.test(c.stripeAccountId||'')&&
+    /^prod_[A-Za-z0-9]+$/.test(c.stripeProductId||'')&&typeof c.stripeLivemode==='boolean';
+}
+export function fcrContextUnbound(r){
+  return !!r&&['stripeAccountId','stripeProductId','stripeLivemode'].every(k=>!Object.hasOwn(r,k));
+}
+export function fcrContextMatches(r,c){
+  return validFcrProviderContext(c)&&validFcrProviderContext(r)&&r.stripeAccountId===c.stripeAccountId&&
+    r.stripeProductId===c.stripeProductId&&r.stripeLivemode===c.stripeLivemode;
+}
+export function fcrConsentReceipt(s,p,customer,subject,context){
+  return {session:s.id,customer,subject,priceId:p.priceId,couponId:p.intro.couponId,...context,
     firstInvoiceSubtotalMinor:100,renewalSubtotalMinor:1500,currency:'usd',interval:'month',
     termsUrl:p.termsUrl,taxBehavior:'exclusive',taxCode:p.intro.tax.productCode,acceptsTaxAdded:true,capturedAt:Date.now()};
 }
-export function fcrConsentMatches(c,p,customer,subject){
-  return c&&typeof c.session==='string'&&/^cs_(?:test|live)_[A-Za-z0-9_]+$/.test(c.session)&&
+export function fcrConsentMatches(c,p,customer,subject,context,{allowLegacy=false}={}){
+  return c&&(fcrContextMatches(c,context)||allowLegacy&&fcrContextUnbound(c))&&typeof c.session==='string'&&/^cs_(?:test|live)_[A-Za-z0-9_]+$/.test(c.session)&&
     c.customer===customer&&c.subject===subject&&c.priceId===p.priceId&&c.couponId===p.intro.couponId&&
     c.firstInvoiceSubtotalMinor===100&&c.renewalSubtotalMinor===1500&&c.currency==='usd'&&c.interval==='month'&&
     c.termsUrl===p.termsUrl&&c.taxBehavior==='exclusive'&&c.taxCode===p.intro.tax.productCode&&
@@ -130,8 +143,8 @@ export function verifyFcrExclusiveInvoice(i,{invoiceId,customer,subscription,pla
   }
   return {subtotalMinor:1500,discountMinor:discount,taxMinor:tax,totalMinor:i.total};
 }
-export function fcrExclusiveReceiptMatches(r,p,customer,subject){
-  return r&&r.customer===customer&&r.subject===subject&&r.priceId===p.priceId&&r.couponId===p.intro.couponId&&
+export function fcrExclusiveReceiptMatches(r,p,customer,subject,context,{allowLegacy=false}={}){
+  return r&&(fcrContextMatches(r,context)||allowLegacy&&fcrContextUnbound(r))&&r.customer===customer&&r.subject===subject&&r.priceId===p.priceId&&r.couponId===p.intro.couponId&&
     r.taxCode===p.intro.tax.productCode&&r.taxBehavior==='exclusive'&&r.termsUrl===p.termsUrl&&r.firstSubtotalPaid===100&&
     minor(r.firstTaxPaid)&&r.amountPaid===100+r.firstTaxPaid&&
     Number.isSafeInteger(r.paidUntil)&&r.paidUntil>0&&typeof r.consentSession==='string'&&/^pi_[A-Za-z0-9_]+$/.test(r.firstPaymentIntentId||'');
