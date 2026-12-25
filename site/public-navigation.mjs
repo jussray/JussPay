@@ -19,8 +19,18 @@ const pages={
  '/explore':['Explore JussPay','JussPay is the payment infrastructure for the Juss &amp; Co. ecosystem.','Explore account services, product solutions and pricing. Account dashboards and financial activity require verified access.','<a href="/solutions">Solutions</a> · <a href="/pricing">Pricing</a> · <a href="/sign-in">Sign in</a>'],
  '/pricing':['Pricing','Subscription pricing','Eligible software offers may include an introductory period. Final pricing, renewal terms and any taxes must be verified against the approved catalog. No purchasable plan is represented as available on this page.','<a href="/solutions">Explore solutions</a> · <a href="/support">Support</a>'],
  '/solutions':['Solutions','Payment and commerce infrastructure','JussPay is designed to connect account identity, product entitlements, billing, receipts and commerce. Availability varies by product; payment and settlement capabilities require independent provider approval.','<a href="/explore">Explore JussPay</a> · <a href="/pricing">Pricing</a>'],
- '/support':['Support','Account help','Use your verified account sign-in or password recovery. Never send passwords, payment details or verification codes to support. A public support ticket channel has not yet been configured.','<a href="/sign-in">Sign in</a> · <a href="/account/reset">Password recovery</a>']
+ '/support':['Support','Account help','Account sign-in and password recovery are not currently configured. Never send passwords, payment details or verification codes to support. A public support ticket channel has not yet been configured.','<a href="/explore">Explore JussPay</a> · <a href="/pricing">Pricing</a>']
 };
+// Account-help links must agree with the configured route capability. Access
+// mode has its own identity boundary; never advertise Supabase recovery there.
+function supportPage(env) {
+ const config=accountSigninConfig(env);
+ const access=env.SITE_ACCOUNT_ACCESS_ENABLED==='true';
+ const safety=' Never send passwords, payment details or verification codes to support. A public support ticket channel has not yet been configured.';
+ if(access&&env.AUTH)return ['Support','Account help','Use the configured sign-in if you have verified access. Password recovery is not provided here.'+safety,'<a href="/sign-in">Sign in</a> · <a href="/explore">Explore JussPay</a>'];
+ if(config&&!access)return ['Support','Account help','If eligible, use the configured account sign-in or password recovery. Account access requires independent identity verification.'+safety,'<a href="/sign-in">Sign in</a> · <a href="/account/reset">Password recovery</a>'];
+ return pages['/support'];
+}
 function page(title,heading,copy,links,extra=''){
  return '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>JussPay | '+title+'</title><style>:root{color-scheme:dark;font:16px/1.6 system-ui;background:#071c18;color:#f5f2e8}body{max-width:45rem;margin:auto;padding:clamp(1rem,5vw,3rem)}a{color:#f0d391}section,form{background:#12332c;border:1px solid #698578;padding:1.5rem;border-radius:18px}label{display:block;margin:1rem 0}input,button{font:inherit;padding:.8rem;border-radius:8px}input{box-sizing:border-box;width:100%;display:block;background:#091f1b;color:inherit;border:1px solid #698578}button{background:#ead29a;color:#122c25}button:disabled{opacity:.55}:focus-visible{outline:3px solid #ead29a;outline-offset:4px}</style>'+extra+'</head><body><header><a href="/">JussPay home</a></header><main><h1>'+title+'</h1><section><h2>'+heading+'</h2><p>'+copy+'</p><p>'+links+'</p></section></main></body></html>';
 }
@@ -70,6 +80,7 @@ export function servePublicNavigation(request,env,baseHeaders){
  if(url.search)return response('Not Found',404,'text/plain; charset=utf-8');
  if(!['GET','HEAD'].includes(request.method)){headers.set('allow','GET, HEAD');return response(null,405);}
  headers.set('content-security-policy',"default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'");
+ if(path==='/support')return response(page(...supportPage(env)));
  if(Object.hasOwn(pages,path))return response(page(...pages[path]));
  if(path==='/public-nav.js')return response(NAV_SCRIPT,200,'text/javascript; charset=utf-8');
  headers.set('x-robots-tag','noindex');
