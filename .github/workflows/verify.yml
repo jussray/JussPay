@@ -7,7 +7,9 @@ permissions:
 jobs:
   verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    # The pinned upstream Git source build can exceed five minutes on a cold runner.
+    # Keep a finite budget for that build plus the unchanged application checks.
+    timeout-minutes: 15
     steps:
       - name: Install upstream Git security release before checkout
         uses: jussray/founder-control-room/.github/actions/refresh-git-security@0a739664e85443fb79cfe58202e2eea6ce01d7ff
