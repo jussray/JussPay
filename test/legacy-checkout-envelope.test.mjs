@@ -40,6 +40,15 @@ for(const [mode,order] of [['payment',oneTime],['subscription',recurring]]){
     assert.equal(f.read().current.status,'pending');
     assert.equal(f.read().writes,1);
   });
+  test(`legacy ${mode}: actual Stripe /g/pay/ session path remains supported, fragment unchanged`,async()=>{
+    const url='https://checkout.stripe.com/g/pay/cs_test_fixture#fidfixture%2Fencoded';
+    const f=setup(order,mode,{url});
+    const result=await f.run();
+    assert.equal(result.status,200);
+    assert.equal(result.body.checkout_url,url);
+    assert.equal(f.read().current.session_id,f.session.id);
+    assert.equal(f.read().writes,1);
+  });
   test(`legacy ${mode}: reject corrupt or unrelated provider sessions before recording or returning URL`,async()=>{
     const expected=setup(order,mode).session;
     const variations={
@@ -48,6 +57,9 @@ for(const [mode,order] of [['payment',oneTime],['subscription',recurring]]){
       root_url:{url:'https://checkout.stripe.com/'},
       malformed_url:{url:'https://checkout.stripe.com/c/pay/cs_test_fixture#fidfixture%2Fencoded\n'},
       other_session:{url:'https://checkout.stripe.com/c/pay/cs_test_other_fixture#fidfixture%2Fencoded'},
+      other_g_session:{url:'https://checkout.stripe.com/g/pay/cs_test_other_fixture#fidfixture%2Fencoded'},
+      normalized_g_path:{url:'https://checkout.stripe.com/g/pay/other/../cs_test_fixture'},
+      unapproved_group:{url:'https://checkout.stripe.com/x/pay/cs_test_fixture'},
       prefix_collision:{url:'https://checkout.stripe.com/c/pay/cs_test_fixture_other'},
       unrelated_path:{url:'https://checkout.stripe.com/c/pay/cs_test_fixture/suffix'},
       unapproved_path:{url:'https://checkout.stripe.com/pay/cs_test_fixture'},
