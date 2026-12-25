@@ -5,7 +5,9 @@ const API = 'https://api-m.sandbox.paypal.com';
 const HOST = 'https://www.sandbox.paypal.com';
 const MERCHANT = 'jussco';
 const ORIGIN = 'https://checkout.jussco.company';
-const MAX_CREATE_AGE_MS = 5 * 60 * 60 * 1000;
+// PayPal documents a six-hour default idempotency retention window.
+// Keep both operation reservations conservatively inside that boundary.
+const MAX_MUTATION_AGE_MS = 5 * 60 * 60 * 1000;
 const orderId = s => typeof s === 'string' && /^[A-Z0-9]{1,36}$/.test(s);
 const safeId = s => typeof s === 'string' && /^[A-Za-z0-9_-]{1,100}$/.test(s);
 const safeSubject = s => typeof s==='string'&&s.length>0&&s.length<=200&&
@@ -70,7 +72,7 @@ async function checkedReservation(env,order,subject,loadReservation,now) {
      (saved.state==='capture_reserved'&&(!saved.paypalOrderId||!Number.isSafeInteger(saved.captureRequestedAt)||
        saved.captureRequestedAt<saved.createdAt||saved.captureRequestedAt>now))||
      !['reserved','approval_pending','capture_reserved'].includes(saved.state))fail('paypal_reservation_mismatch');
-  return {...want,createdAt:saved.createdAt,paypalOrderId:saved.paypalOrderId,state:saved.state};
+  return {...want,createdAt:saved.createdAt,paypalOrderId:saved.paypalOrderId,state:saved.state,captureRequestedAt:saved.captureRequestedAt};
 }
 function authSecret(s,client=false) {
   return typeof s==='string' && s.length>0 && s.length<=512 &&
@@ -159,7 +161,7 @@ function finalCapture(value,r,id) {
 export async function createPayPalSandboxCheckout(env,{order,subject,loadReservation,now=Date.now()},fetchImpl=fetch) {
   const r=await checkedReservation(env,order,subject,loadReservation,now);
   if(r.paypalOrderId!==null||r.state!=='reserved')fail('paypal_order_already_bound');
-  if(now-r.createdAt>=MAX_CREATE_AGE_MS)fail('paypal_create_reservation_expired');
+  if(now-r.createdAt>=MAX_MUTATION_AGE_MS)fail('paypal_create_reservation_expired');
   const bearer=await token(env,fetchImpl);
   const created=await orderApi(fetchImpl,bearer,'/v2/checkout/orders','POST',orderBody(r),r.createRequestId);
   if(!orderId(created?.id)||!awaitingApproval(created.status))fail('paypal_order_creation_unverified');
@@ -184,6 +186,9 @@ export async function capturePayPalSandboxCheckout(env,{order,subject,loadReserv
   if(current.status==='COMPLETED')return finalCapture(current,r,id);
   if(current.status!=='APPROVED'||!none(unit.payments?.captures)||
     !none(unit.payments?.refunds))fail('paypal_order_not_approved');
+  // Readback of a completed payment remains safe indefinitely, but a stale
+  // APPROVED order is not permission to retry a potentially forgotten key.
+  if(now-r.captureRequestedAt>=MAX_MUTATION_AGE_MS)fail('paypal_capture_reservation_expired');
   const captured=await orderApi(fetchImpl,bearer,path(id)+'/capture','POST',{},r.captureRequestId);
   if(captured?.id!==id)fail('paypal_capture_unverified');
   const final=await orderApi(fetchImpl,bearer,path(id));

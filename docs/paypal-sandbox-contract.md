@@ -31,6 +31,10 @@ Before connecting this adapter to customer routes:
    GET or browser callback token alone must never capture payment. Lock the durable
    capture attempt before invoking the adapter, verify the current authenticated
    subject and immutable order binding, and reconcile any ambiguous outcome.
+   Preserve the original capture-reservation timestamp; do not refresh it to
+   retry a stale attempt. Create and capture POSTs are bounded conservatively
+   below the documented default idempotency retention period. A stale capture
+   can reconcile a completed exact provider read but cannot emit another POST.
    Keep credentials, raw provider responses, customer details and tokens out of logs.
 4. Before any entitlement grant, reconcile the exact provider order and capture IDs,
    amount, currency, merchant and subject-bound receipt against durable state.

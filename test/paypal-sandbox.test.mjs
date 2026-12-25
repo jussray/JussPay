@@ -176,3 +176,28 @@ test('capture response with wrong ID is not proof; next same reservation can onl
   await assert.rejects(h.capture(),/paypal_capture_unverified/);
   const r=await h.capture();assert.equal(r.providerPaymentVerified,true);assert.equal(h.mutations().length,1);
 });
+test('capture reservation must remain inside bounded idempotency age before emitting POST; stale approval only reads',async()=>{
+  for (const age of [5*60*60*1000,24*60*60*1000]){
+    const h=await harness();h.reserve();
+    await assert.rejects(h.capture({now:now+age}),/paypal_capture_reservation_expired/);
+    assert.deepEqual(h.calls.map(c=>[c.method,c.path]),[['POST','/v1/oauth2/token'],['GET','/v2/checkout/orders/'+id]]);
+    assert.equal(h.mutations().length,0);
+  }
+  const fresh=await harness();fresh.reserve();
+  const receipt=await fresh.capture({now:now+4*60*60*1000});assert.equal(receipt.providerPaymentVerified,true);
+  assert.equal(fresh.mutations().length,1);
+});
+test('expired capture reservation still reconciles a completed payment via GET without another capture',async()=>{
+  const h=await harness({patchCapture:'timeout'});h.reserve();
+  await assert.rejects(h.capture(),/paypal_provider_unavailable/);
+  const prior=h.calls.length;
+  const receipt=await h.capture({now:now+24*60*60*1000});
+  assert.equal(receipt.providerPaymentVerified,true);assert.equal(h.mutations().length,1);
+  assert.deepEqual(h.calls.slice(prior).map(c=>[c.method,c.path]),[['POST','/v1/oauth2/token'],['GET','/v2/checkout/orders/'+id]]);
+});
+test('invalid, pre-reservation or future capture time never calls PayPal',async()=>{
+  for(const captureRequestedAt of [null,undefined,NaN,now+1,now-1,'1798170000000']){
+    const h=await harness();h.reserve({captureRequestedAt});
+    await assert.rejects(h.capture(),/paypal_reservation_mismatch/);assert.equal(h.calls.length,0);
+  }
+});
