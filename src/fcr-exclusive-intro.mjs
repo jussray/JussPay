@@ -22,12 +22,19 @@ export function validFcrSubject(subject,env){
   const issuer=env.FCR_ENTITLEMENT_ISSUER;
   return issuerPattern.test(issuer||'')&&typeof subject==='string'&&subject.startsWith(issuer+'#')&&uuid.test(subject.slice(issuer.length+1));
 }
-export function fcrExclusiveCheckoutEnabled(product,p,env){
+// Read-only control-plane metadata can validate the plan and mode, but cannot
+// establish the secret value, provider account, or active tax registration.
+export function fcrExclusiveMetadataEnabled(product,p,env){
   if(!validFcrExclusivePlan(product,p,env)||env.FCR_INTRO_EXCLUSIVE_ENABLED!=='true'||
      !issuerPattern.test(env.FCR_ENTITLEMENT_ISSUER||'')||!/^taxreg_[A-Za-z0-9]+$/.test(env.FCR_INTRO_EXCLUSIVE_TAX_REGISTRATION_ID||''))return false;
-  if(env.STRIPE_LIVE==='true')return env.FCR_INTRO_EXCLUSIVE_MODE==='live'&&/^(sk|rk)_live_/.test(env.STRIPE_SECRET_KEY||'')&&
-    env.FCR_ENTITLEMENT_BRIDGE_ENABLED==='true'&&/^[A-Za-z0-9_-]{43,128}$/.test(env.FCR_ENTITLEMENT_BRIDGE_KEY||'');
-  return env.STRIPE_LIVE==='false'&&env.FCR_INTRO_EXCLUSIVE_MODE==='test'&&/^(sk|rk)_test_/.test(env.STRIPE_SECRET_KEY||'');
+  if(env.STRIPE_LIVE==='true')return env.FCR_INTRO_EXCLUSIVE_MODE==='live'&&env.FCR_ENTITLEMENT_BRIDGE_ENABLED==='true';
+  return env.STRIPE_LIVE==='false'&&env.FCR_INTRO_EXCLUSIVE_MODE==='test';
+}
+export function fcrExclusiveCheckoutEnabled(product,p,env){
+  if(!fcrExclusiveMetadataEnabled(product,p,env))return false;
+  if(env.STRIPE_LIVE==='true')return /^(sk|rk)_live_/.test(env.STRIPE_SECRET_KEY||'')&&
+    /^[A-Za-z0-9_-]{43,128}$/.test(env.FCR_ENTITLEMENT_BRIDGE_KEY||'');
+  return /^(sk|rk)_test_/.test(env.STRIPE_SECRET_KEY||'');
 }
 // The owner-approved PA state-sales-tax registration is a separate provider
 // readiness gate, not a claim about the buyer's final taxable jurisdiction.

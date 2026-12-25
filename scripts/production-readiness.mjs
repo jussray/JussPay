@@ -1,4 +1,5 @@
 import { catalogOfferAvailable, plans, PRODUCT_IDS } from '../src/worker.mjs';
+import { fcrExclusiveMetadataEnabled, isFcrExclusive } from '../src/fcr-exclusive-intro.mjs';
 import { readStableServing } from './cloudflare-serving-bindings.mjs';
 // Read-only production control-plane checks. Never enable live payments from this report.
 const REQUIRED_API_PATHS=['health*','webhook*','portal*','entitlements*','jbh/*','subscriptions/*','truthweaver/*','orders/*','version*','catalog*','checkout*','offer*'];
@@ -6,18 +7,35 @@ const has=(list,name,type,value)=>Array.isArray(list)&&list.filter(b=>b?.name===
 const flag=(list,name,value='true')=>has(list,name,'plain_text',value);
 const cred=(list,name)=>has(list,name,'secret_text');
 const svc=(list,name,target)=>has(list,name,'service',target);
+// Read only unique plain-text contract fields. Secret values are neither
+// returned nor fabricated; the existing report distinguishes configuration
+// presence from authenticated provider and live checkout evidence.
+const offerFields=['APPROVED_PLANS','STRIPE_LIVE','INTRODUCTORY_OFFERS_ENABLED','LIVE_INTRODUCTORY_OFFERS_ENABLED',
+  'FCR_INTRO_EXCLUSIVE_ENABLED','FCR_INTRO_EXCLUSIVE_MODE','FCR_INTRO_EXCLUSIVE_TERMS_URL',
+  'FCR_INTRO_EXCLUSIVE_TAX_CODE','FCR_INTRO_EXCLUSIVE_TAX_REGISTRATION_ID','FCR_ENTITLEMENT_ISSUER',
+  'FCR_ENTITLEMENT_CODE','FCR_ENTITLEMENT_BRIDGE_ENABLED'];
+const offerMetadata=list=>Object.fromEntries(offerFields.filter(name=>has(list,name,'plain_text')).map(name=>[name,list.find(b=>b.name===name).text]));
+const exclusiveFlagValid=list=>Array.isArray(list)&&(
+  !list.some(b=>b?.name==='FCR_INTRO_EXCLUSIVE_ENABLED')||
+  flag(list,'FCR_INTRO_EXCLUSIVE_ENABLED','true')||flag(list,'FCR_INTRO_EXCLUSIVE_ENABLED','false'));
+const metadataOfferAvailable=(id,plan,env,list)=>{
+  if(id==='fcr'&&!exclusiveFlagValid(list))return false;
+  return isFcrExclusive(id,plan)
+    ? env.STRIPE_LIVE==='true'&&fcrExclusiveMetadataEnabled(id,plan,env)&&cred(list,'STRIPE_SECRET_KEY')&&cred(list,'FCR_ENTITLEMENT_BRIDGE_KEY')
+    : catalogOfferAvailable(id,plan,env);
+};
 const recurringApproved=list=>{
   if(!Array.isArray(list))return false;
   const b=list.filter(x=>x?.name==='APPROVED_PLANS');
   if(b.length!==1||b[0].type!=='plain_text')return false;
   try{
-    const catalog=plans({APPROVED_PLANS:b[0].text});
+    const env=offerMetadata(list);
+    const catalog=plans(env);
     const entries=Object.entries(catalog);
     // Match runtime catalog validation and require a published product mapping.
     // Neither syntactically valid IDs nor this report establish Stripe readiness.
     return entries.every(([id])=>Object.hasOwn(PRODUCT_IDS,id))&&
-      entries.some(([id,plan])=>catalogOfferAvailable(id,plan,{STRIPE_LIVE:'true',
-        LIVE_INTRODUCTORY_OFFERS_ENABLED:flag(list,'LIVE_INTRODUCTORY_OFFERS_ENABLED')?'true':'false'}));
+      entries.some(([id,plan])=>metadataOfferAvailable(id,plan,env,list));
   }catch{return false;}
 };
 const fcrCatalogChecks=list=>{
@@ -31,13 +49,13 @@ const fcrCatalogChecks=list=>{
     return {productMapped,catalogParsed:false,catalogPresent:false,entitlementMatches:false,offerEligible:false};
   }
   try{
-    const catalog=plans({APPROVED_PLANS:catalogs[0].text});
+    const env=offerMetadata(list);
+    const catalog=plans(env);
     const plan=catalog.fcr;
     const catalogPresent=Boolean(plan);
     const entitlementMatches=Boolean(plan)&&Array.isArray(plan.entitlements)&&
       plan.entitlements.includes(entitlements[0].text);
-    const offerEligible=Boolean(plan)&&catalogOfferAvailable('fcr',plan,{STRIPE_LIVE:'true',
-      LIVE_INTRODUCTORY_OFFERS_ENABLED:flag(list,'LIVE_INTRODUCTORY_OFFERS_ENABLED')?'true':'false'});
+    const offerEligible=Boolean(plan)&&metadataOfferAvailable('fcr',plan,env,list);
     return {productMapped,catalogParsed:true,catalogPresent,entitlementMatches,offerEligible};
   }catch{return {productMapped,catalogParsed:false,catalogPresent:false,entitlementMatches:false,offerEligible:false};}
 };
@@ -82,6 +100,17 @@ export function auditJussPayProduction(input={}, {expectedReleaseSha}={}){
   add('fcr_entitlement_catalog_available',fcrCatalog.catalogPresent);
   add('fcr_entitlement_code_matches_plan',fcrCatalog.entitlementMatches);
   add('fcr_entitlement_offer_eligible',fcrCatalog.offerEligible);
+  add('fcr_entitlement_exclusive_flag_invalid',exclusiveFlagValid(core));
+  const fcrOfferEnv=offerMetadata(core);
+  let exclusiveRequested=fcrOfferEnv.FCR_INTRO_EXCLUSIVE_ENABLED==='true';
+  try{exclusiveRequested ||= isFcrExclusive('fcr',JSON.parse(fcrOfferEnv.APPROVED_PLANS||'{}')?.fcr);}catch{}
+  if(exclusiveRequested){
+    add('fcr_entitlement_exclusive_enabled',flag(core,'FCR_INTRO_EXCLUSIVE_ENABLED'));
+    add('fcr_entitlement_exclusive_mode_live',flag(core,'FCR_INTRO_EXCLUSIVE_MODE','live'));
+    add('fcr_entitlement_exclusive_terms_present',typeof fcrOfferEnv.FCR_INTRO_EXCLUSIVE_TERMS_URL==='string'&&fcrOfferEnv.FCR_INTRO_EXCLUSIVE_TERMS_URL.length>0);
+    add('fcr_entitlement_exclusive_tax_code_present',/^txcd_[0-9]{8}$/.test(fcrOfferEnv.FCR_INTRO_EXCLUSIVE_TAX_CODE||''));
+    add('fcr_entitlement_exclusive_tax_registration_present',/^taxreg_[A-Za-z0-9]+$/.test(fcrOfferEnv.FCR_INTRO_EXCLUSIVE_TAX_REGISTRATION_ID||''));
+  }
   add('fcr_entitlement_bridge_disabled',flag(core,'FCR_ENTITLEMENT_BRIDGE_ENABLED'));
   add('fcr_entitlement_bridge_key_missing',cred(core,'FCR_ENTITLEMENT_BRIDGE_KEY'));
   add('fcr_entitlement_issuer_missing',has(core,'FCR_ENTITLEMENT_ISSUER','plain_text')&&core.some(b=>b.name==='FCR_ENTITLEMENT_ISSUER'&&/^https:\/\/[a-z0-9-]+\.supabase\.co\/auth\/v1$/.test(b.text||'')));

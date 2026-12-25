@@ -196,3 +196,49 @@ test('configured marker must equal the exact intended release when pinned', () =
   assert.equal(auditJussPayProduction(complete()).releaseShaMatch, null);
   assert.throws(() => auditJussPayProduction(complete(), {expectedReleaseSha: 'main'}), /exact expected release SHA/i);
 });
+
+function exclusiveFixture(){
+ const v=complete();
+ const terms='https://foundercontrolroom.org/terms';
+ v.core=v.core.map(b=>b.name==='APPROVED_PLANS'?text(b.name,JSON.stringify({fcr:{...monthlyPlan,unitAmount:1500,termsUrl:terms,entitlements:['fcr.member'],intro:{...sandboxIntro,tax:{behavior:'exclusive',productCode:'txcd_10000000'}}}})):b);
+ v.core.push(text('FCR_INTRO_EXCLUSIVE_ENABLED'),text('FCR_INTRO_EXCLUSIVE_MODE','live'),text('FCR_INTRO_EXCLUSIVE_TERMS_URL',terms),text('FCR_INTRO_EXCLUSIVE_TAX_CODE','txcd_10000000'),text('FCR_INTRO_EXCLUSIVE_TAX_REGISTRATION_ID','taxreg_fixture'));
+ return v;
+}
+test('FCR exclusive approved serving metadata passes configuration-only checks, not provider proof',()=>{
+ const r=auditJussPayProduction(exclusiveFixture());
+ assert.equal(r.fcrConfigurationReady,true,JSON.stringify(r.checks));
+ assert.equal(r.subscriptionConfigurationReady,true);
+ for(const name of ['providerVerified','liveChargingVerified','taxPolicyVerified','customerCheckoutVerified','billingStatusVerified']) assert.equal(r[name],false);
+});
+test('exclusive FCR checks reject missing, duplicate, wrong-type or mismatched serving bindings',()=>{
+ const names=['FCR_INTRO_EXCLUSIVE_ENABLED','FCR_INTRO_EXCLUSIVE_MODE','FCR_INTRO_EXCLUSIVE_TERMS_URL','FCR_INTRO_EXCLUSIVE_TAX_CODE','FCR_INTRO_EXCLUSIVE_TAX_REGISTRATION_ID','FCR_ENTITLEMENT_BRIDGE_KEY','STRIPE_SECRET_KEY','FCR_ENTITLEMENT_CODE','FCR_ENTITLEMENT_ISSUER'];
+ for(const name of names){
+  for(const mutation of ['missing','duplicate','wrongType','mismatch']){
+   const v=exclusiveFixture();const original=v.core.find(x=>x.name===name);
+   if(mutation==='missing')v.core=v.core.filter(x=>x.name!==name);
+   else if(mutation==='duplicate')v.core.push({...original});
+   else if(mutation==='wrongType')v.core=v.core.map(x=>x.name===name?(x.type==='plain_text'?secret(name):text(name,'not-secret')):x);
+   else if(original.type==='plain_text')v.core=v.core.map(x=>x.name===name?text(name,'wrong'):x);
+   else continue;
+   const r=auditJussPayProduction(v);
+   assert.equal(r.fcrConfigurationReady,false,`${name} ${mutation}`);
+   assert.equal(r.providerVerified,false);
+  }
+ }
+});
+
+test('legacy FCR configuration rejects malformed or ambiguous explicit exclusive flag',()=>{
+ const absent=auditJussPayProduction(complete());
+ assert.equal(absent.fcrConfigurationReady,true);
+ const disabled=complete();disabled.core.push(text('FCR_INTRO_EXCLUSIVE_ENABLED','false'));
+ assert.equal(auditJussPayProduction(disabled).fcrConfigurationReady,true);
+ for(const bindings of [[text('FCR_INTRO_EXCLUSIVE_ENABLED','yes')],[secret('FCR_INTRO_EXCLUSIVE_ENABLED')],[text('FCR_INTRO_EXCLUSIVE_ENABLED','true'),text('FCR_INTRO_EXCLUSIVE_ENABLED','false')],[text('FCR_INTRO_EXCLUSIVE_ENABLED','false'),text('FCR_INTRO_EXCLUSIVE_ENABLED','false')]]){
+  const v=complete();v.core.push(...bindings);
+  const r=auditJussPayProduction(v);
+  assert.equal(r.fcrConfigurationReady,false);
+  assert.equal(r.configurationReady,false);
+  assert.ok(r.blockers.includes('fcr_entitlement_exclusive_flag_invalid'));
+  assert.equal(r.providerVerified,false);
+  assert.equal(r.liveChargingVerified,false);
+ }
+});
