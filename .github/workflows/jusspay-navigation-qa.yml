@@ -1,0 +1,94 @@
+name: Deploy anonymous JussPay navigation QA
+
+on:
+  workflow_dispatch:
+    inputs:
+      expected_sha:
+        description: Exact reviewed commit at the tip of main (40 lowercase hex digits)
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: jusspay-public-navigation-qa
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Require the selected SHA to match the main dispatch
+        env:
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+        run: |
+          set -euo pipefail
+          [[ "$EXPECTED_SHA" =~ ^[a-f0-9]{40}$ && "$EXPECTED_SHA" == "$GITHUB_SHA" ]]
+      - uses: jussray/founder-control-room/.github/actions/refresh-git-security@0a739664e85443fb79cfe58202e2eea6ce01d7ff
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - run: npm run check
+      - run: npm test
+
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    environment: jusspay-navigation-staging
+    steps:
+      - uses: jussray/founder-control-room/.github/actions/refresh-git-security@0a739664e85443fb79cfe58202e2eea6ce01d7ff
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Validate and bundle the anonymous QA Worker without credentials
+        env:
+          WRANGLER_SEND_METRICS: 'false'
+        run: |
+          set -euo pipefail
+          npm install --prefix "$RUNNER_TEMP/jusspay-navigation-qa-cli" --ignore-scripts --no-save --no-audit --no-fund wrangler@4.171.0
+          git diff --exit-code HEAD
+          node --test site/test/navigation-qa-workflow.test.mjs
+          "$RUNNER_TEMP/jusspay-navigation-qa-cli/node_modules/.bin/wrangler" deploy --dry-run --config site/wrangler.navigation-qa.jsonc --name jusspay-public-navigation-qa --outdir "$RUNNER_TEMP/jusspay-navigation-qa-bundle"
+      - name: Verify the live main SHA with GitHub read access
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/verify-staging-main.mjs
+      - name: Deploy only the anonymous QA Worker
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.JUSSPAY_NAVIGATION_QA_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.JUSSPAY_NAVIGATION_QA_DEPLOY_TOKEN }}
+          JUSSPAY_NAVIGATION_QA_URL: ${{ vars.JUSSPAY_NAVIGATION_QA_URL }}
+          WRANGLER_SEND_METRICS: 'false'
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test -n "$CLOUDFLARE_API_TOKEN"
+          [[ "$CLOUDFLARE_ACCOUNT_ID" =~ ^[a-f0-9]{32}$ ]]
+          [[ "$JUSSPAY_NAVIGATION_QA_URL" =~ ^https://jusspay-public-navigation-qa\.[a-z0-9-]+\.workers\.dev/?$ ]]
+          "$RUNNER_TEMP/jusspay-navigation-qa-cli/node_modules/.bin/wrangler" deploy --config site/wrangler.navigation-qa.jsonc --name jusspay-public-navigation-qa --var "PUBLIC_RELEASE_SHA:$GITHUB_SHA" | tee "$RUNNER_TEMP/jusspay-navigation-qa-deploy.log"
+          node --input-type=module -e '
+            import {readFileSync} from "node:fs";
+            const expected = new URL(process.env.JUSSPAY_NAVIGATION_QA_URL).origin;
+            const urls = readFileSync(process.argv[1], "utf8").match(/https:\/\/jusspay-public-navigation-qa\.[a-z0-9-]+\.workers\.dev\b/g) ?? [];
+            if (!urls.includes(expected)) {
+              console.error("Staging origin not observed in deployment output; parity blocked.");
+              process.exitCode = 1;
+            }
+          ' "$RUNNER_TEMP/jusspay-navigation-qa-deploy.log"
+      - name: Verify exact anonymous navigation without credentials
+        env:
+          JUSSPAY_NAVIGATION_QA_URL: ${{ vars.JUSSPAY_NAVIGATION_QA_URL }}
+        run: node scripts/verify-navigation-qa.mjs
