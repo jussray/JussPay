@@ -53,3 +53,34 @@ test('routes reject unsafe configurations and preserve private payment boundary'
  assert.equal((await get('/account/session',enabled)).status,401);
  assert.equal((await get('/explore',{})).status,404);
 });
+
+test('support offers only configured account-help routes, never a dead recovery link',async()=>{
+ const access={...nav,SITE_ACCOUNT_ACCESS_ENABLED:'true',AUTH:auth.AUTH};
+ const malformed={...auth,SUPABASE_PUBLISHABLE_KEY:'sb_secret_synthetic'};
+ const conflict={...auth,SITE_ACCOUNT_ACCESS_ENABLED:'true'};
+ for(const env of [nav,malformed,{...nav,SITE_ACCOUNT_ACCESS_ENABLED:'true'}]){
+  const result=await get('/support',env);
+  assert.equal(result.status,200);
+  const html=await result.text();
+  assert.doesNotMatch(html,/href="\/(?:sign-in|account\/reset)"/);
+  assert.match(html,/not currently configured/);
+  assert.match(html,/A public support ticket channel has not yet been configured\./);
+  assert.match(html,/href="\/explore"/);
+  assert.equal((await get('/explore',env)).status,200);
+  assert.equal((await get('/sign-in',env)).status,503);
+  assert.ok([404,503].includes((await get('/account/reset',env)).status));
+ }
+ for(const env of [access,conflict]){
+  const html=await (await get('/support',env)).text();
+  assert.match(html,/href="\/sign-in"/);
+  assert.doesNotMatch(html,/href="\/account\/reset"/);
+  assert.match(html,/Password recovery is not provided here/);
+  assert.equal((await get('/sign-in',env)).status,302);
+ }
+ const html=await (await get('/support',auth)).text();
+ assert.match(html,/href="\/sign-in"/);
+ assert.match(html,/href="\/account\/reset"/);
+ assert.equal((await get('/account/reset',auth)).status,200);
+ assert.match(html,/Never send passwords, payment details or verification codes to support/);
+ assert.doesNotMatch(html,/sb_publishable_fixture|fixture\.supabase\.co/);
+});
