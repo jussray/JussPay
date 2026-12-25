@@ -92,7 +92,7 @@ export function createWooCommerceBridge({
 
       const catalog=plans(env);
       const plan=Object.hasOwn(catalog,input.product)?catalog[input.product]:null;
-      if(!plan)fail(404,'product_not_available');
+      if(!plan||plan.intro?.tax?.behavior==='exclusive')fail(404,'product_not_available');
       if(operation==='checkout'&&!validIntroConsent(input.introConsent,plan))fail(400,'invalid_renewal_consent');
       const subject='woo:'+config.storeId+':'+input.customerRef;
 
