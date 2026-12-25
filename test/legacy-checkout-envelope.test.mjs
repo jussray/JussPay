@@ -12,7 +12,7 @@ function setup(order,mode,patch={}){
   const initial=structuredClone(order);
   let current=structuredClone(order),writes=0;
   const calls=[];
-  const session={id:'cs_test_fixture',url:'https://checkout.stripe.com/c/pay/fixture',mode,livemode:false,status:'open',payment_status:'unpaid',currency:order.currency,amount_total:order.amount_total,
+  const session={id:'cs_test_fixture',url:'https://checkout.stripe.com/c/pay/cs_test_fixture#fidfixture%2Fencoded',mode,livemode:false,status:'open',payment_status:'unpaid',currency:order.currency,amount_total:order.amount_total,
     client_reference_id:order.id,metadata:{purchase_id:order.id,product_id:order.product_id,merchant_id:order.merchant_id,...(mode==='subscription'?{jusspay_subject:subject}:{})},
     ...(mode==='subscription'?{customer}:{})};
   const fetchImpl=async(url,opts={})=>{
@@ -46,7 +46,13 @@ for(const [mode,order] of [['payment',oneTime],['subscription',recurring]]){
       foreign_url:{url:'https://wallet-redirect.example/checkout'},
       userinfo_url:{url:'https://checkout.stripe.com@wallet-redirect.example/checkout'},
       root_url:{url:'https://checkout.stripe.com/'},
-      malformed_url:{url:'https://checkout.stripe.com/c/pay/fixture\n'},
+      malformed_url:{url:'https://checkout.stripe.com/c/pay/cs_test_fixture#fidfixture%2Fencoded\n'},
+      other_session:{url:'https://checkout.stripe.com/c/pay/cs_test_other_fixture#fidfixture%2Fencoded'},
+      prefix_collision:{url:'https://checkout.stripe.com/c/pay/cs_test_fixture_other'},
+      unrelated_path:{url:'https://checkout.stripe.com/c/pay/cs_test_fixture/suffix'},
+      unapproved_path:{url:'https://checkout.stripe.com/pay/cs_test_fixture'},
+      normalized_path:{url:'https://checkout.stripe.com/c/pay/other/../cs_test_fixture'},
+      escaped_path:{url:'https://checkout.stripe.com/c/pay/cs_test_%66ixture'},
       wrong_id:{id:'cs_live_fixture'},
       malformed_id:{id:'non_session'},
       live_mode:{livemode:true},

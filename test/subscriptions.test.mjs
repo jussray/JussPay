@@ -22,7 +22,7 @@ const statusRequest=()=>request('/subscriptions/status?purchase_id=purchase_123'
 const info=p=>({id:p.price_id,product:p.stripe_product_id,active:true,livemode:false,
   type:'recurring',currency:p.currency,unit_amount:p.amount,
   recurring:{interval:'month',interval_count:1,usage_type:'licensed'}});
-const session=p=>({id:'cs_test_123',url:'https://checkout.stripe.com/c/pay/test',mode:'subscription',
+const session=p=>({id:'cs_test_123',url:'https://checkout.stripe.com/c/pay/cs_test_123#fidfixture%2Fencoded',mode:'subscription',
   livemode:false,payment_status:'paid',currency:p.currency,amount_total:p.amount,
   client_reference_id:'purchase_123',customer:'cus_test_123',subscription:'sub_test_123',
   metadata:{purchase_id:'purchase_123',product_id:p.product_id,merchant_id:p.merchant_id}});
@@ -94,7 +94,7 @@ test('Model One and Two approved price creates only an authenticated test subscr
       const start=await worker.fetch(request('/subscriptions/checkout','POST',{plan:name,purchase_id:'purchase_123'}),e);
       assert.equal(start.status,200);
       const data=await start.json();
-      assert.equal(data.checkout_url,'https://checkout.stripe.com/c/pay/test');
+      assert.equal(data.checkout_url,'https://checkout.stripe.com/c/pay/cs_test_123#fidfixture%2Fencoded');
       assert.equal(data.monthly_amount_minor,p.amount);
       assert.equal(data.test_mode,true);
       const state=await (await worker.fetch(statusRequest(),e)).json();

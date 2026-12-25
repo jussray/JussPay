@@ -87,7 +87,12 @@ function validSandboxCheckout(session,order,mode,subject=null,customerId=null){
     /[\x00-\x20\x7f]/.test(session.url))return false;
   try{
     const url=new URL(session.url);
-    return url.origin==="https://checkout.stripe.com"&&!url.username&&!url.password&&url.pathname!=="/";
+    // Stripe's documented hosted Checkout URL is /c/pay/<session ID>.
+    // Compare raw and parsed paths so aliases/normalization cannot redirect
+    // to a different session; return the provider's full URL unchanged.
+    const path=`/c/pay/${session.id}`;
+    return url.origin==="https://checkout.stripe.com"&&!url.username&&!url.password&&
+      url.pathname===path&&session.url.split(/[?#]/,1)[0]===`https://checkout.stripe.com${path}`;
   }catch{return false;}
 }
 export function validatePurchase(session,order){
