@@ -40,7 +40,7 @@ function mockStripe(p,{wrongPrice=false,wrongLine=false,wrongSubscription=false}
       assert.equal(form.get('line_items[0][price]'),p.price_id);
       assert.equal(form.get('line_items[0][quantity]'),'1');
       assert.equal(form.get('customer_email'),null);
-      return Response.json(session(p));
+      return Response.json({...session(p),status:"open",payment_status:"unpaid",metadata:{...session(p).metadata,jusspay_subject:form.get("metadata[jusspay_subject]")},...(form.get("customer")?{customer:form.get("customer")}:{})});
     }
     if(String(url).endsWith('/line_items?limit=10'))return Response.json({
       ...lineItems(p),data:[{...lineItems(p).data[0],amount_total:wrongLine?1:p.amount}]

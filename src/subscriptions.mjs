@@ -71,6 +71,25 @@ export function subscriptionMatches(session,order,plan,items,subscription){
     subItem.quantity===1&&subItem.price?.id===plan.price_id&&
     subItem.price?.currency===plan.currency&&subItem.price?.unit_amount===plan.amount);
 }
+// Checkout creation is not payment proof. Accept only an open, unpaid,
+// order-bound Stripe test session and its exact hosted Checkout origin.
+// Wallet choice stays with Stripe Checkout; the client cannot supply a
+// provider URL or use creation alone to assert payment/entitlement.
+function validSandboxCheckout(session,order,mode,subject=null,customerId=null){
+  if(!session||typeof session.id!=="string"||!/^cs_test_[A-Za-z0-9_]{1,256}$/.test(session.id)||
+    session.livemode!==false||session.status!=="open"||session.payment_status!=="unpaid"||
+    session.mode!==mode||session.amount_total!==order.amount_total||session.currency!==order.currency||
+    session.client_reference_id!==order.id||session.metadata?.purchase_id!==order.id||
+    session.metadata?.merchant_id!==order.merchant_id||session.metadata?.product_id!==order.product_id||
+    (subject!==null&&session.metadata?.jusspay_subject!==subject)||
+    (customerId&&session.customer!==customerId)||
+    typeof session.url!=="string"||!session.url.startsWith("https://checkout.stripe.com/")||
+    /[\x00-\x20\x7f]/.test(session.url))return false;
+  try{
+    const url=new URL(session.url);
+    return url.origin==="https://checkout.stripe.com"&&!url.username&&!url.password&&url.pathname!=="/";
+  }catch{return false;}
+}
 export function validatePurchase(session,order){
  return !!(session&&order&&session.id===order.session_id&&session.payment_status==="paid"&&session.mode==="payment"&&session.currency===order.currency&&session.amount_total===order.amount_total&&session.metadata?.purchase_id===order.id&&session.metadata?.product_id===order.product_id&&session.metadata?.merchant_id===order.merchant_id&&session.client_reference_id===order.id);
 }
@@ -147,8 +166,7 @@ export async function checkoutTestSubscription(store,env,fetchImpl,subject,input
         "content-type":"application/x-www-form-urlencoded","idempotency-key":"jusspay-sub-"+order.id},body:params});
     session=await response.json();
   }catch{return result(503,{error:"checkout_provider_unavailable"})}
-  if(!response.ok||!/^cs_test_/.test(session?.id||"")||session?.mode!=="subscription"||
-     !/^https:\/\/checkout\.stripe\.com\//.test(session?.url||""))
+  if(!response.ok||!validSandboxCheckout(session,order,"subscription",subject,customerId))
      return result(502,{error:"invalid_checkout_response"});
   let saved;
   try{
@@ -176,7 +194,7 @@ export async function checkoutOneTimeOrder(store,env,fetchImpl,input){
   let response;try{response=await fetchImpl("https://api.stripe.com/v1/checkout/sessions",{method:"POST",headers:{authorization:"Bearer "+env.STRIPE_SECRET_KEY,"content-type":"application/x-www-form-urlencoded","idempotency-key":"jusspay-"+order.id},body:params})}catch{return result(503,{error:"checkout_provider_unavailable"})}
   if(!response.ok)return result(502,{error:"checkout_provider_error"});
   let session;try{session=await response.json()}catch{return result(502,{error:"invalid_provider_response"})}
-  if(!session.id||!session.url)return result(502,{error:"invalid_provider_response"});
+  if(!validSandboxCheckout(session,order,"payment"))return result(502,{error:"invalid_provider_response"});
   let saved;
   try{
     const current=await store.getOrder(order.id);
