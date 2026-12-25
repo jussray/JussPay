@@ -32,7 +32,7 @@ function fixture(tax,accountStatus={}){
       assert.equal(init.body.get('automatic_tax[enabled]'),'true');
       assert.equal(init.body.get('billing_address_collection'),'required');
       assert.equal(init.body.get('line_items[0][price]'),plan.priceId);
-      return Response.json({id:'cs_fixture',url:'https://checkout.stripe.com/c/fixture',mode:'subscription',livemode:true,amount_total:plan.unitAmount,
+      return Response.json({id:'cs_fixture',url:'https://checkout.stripe.com/c/fixture',customer:'cus_fixture',client_reference_id:'fixture-buyer',metadata:{jusspay_product:'chief'},status:'open',mode:'subscription',livemode:true,amount_total:plan.unitAmount,
         automatic_tax:{enabled:true,status:'requires_location_inputs'},billing_address_collection:'required'});
     }
     assert.fail('unexpected Stripe path: '+path);
