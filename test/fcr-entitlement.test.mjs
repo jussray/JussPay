@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import worker from '../src/worker.mjs';
+import {combinedEnv} from './harness.mjs';
 
 const issuer='https://fixture.supabase.co/auth/v1';
 const userId='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
@@ -64,4 +65,22 @@ test('billing storage error fails closed rather than returning inactive or activ
   const {env}=fixture();
   env.BILLING.get=()=>({fetch:async()=>new Response('unavailable',{status:503})});
   assert.equal((await worker.fetch(req(),env)).status,503);
+});
+
+test('live FCR standard row cannot establish paid membership without provider receipt evidence',async()=>{
+  const subject=issuer+'#'+userId;
+  const {env,state,billing}=combinedEnv({subject});
+  Object.assign(env,{STRIPE_LIVE:'true',FCR_STANDARD_SANDBOX_ENABLED:'false',
+    FCR_ENTITLEMENT_BRIDGE_ENABLED:'true',FCR_ENTITLEMENT_BRIDGE_KEY:key,
+    FCR_ENTITLEMENT_ISSUER:issuer,FCR_ENTITLEMENT_CODE:entitlement,
+    APPROVED_PLANS:JSON.stringify({fcr:{approved:true,priceId:'price_liveFixture',unitAmount:1500,currency:'usd',interval:'month',termsUrl:'https://fixture.example/terms',entitlements:[entitlement]}})});
+  const inactive=await worker.fetch(req(),env);
+  assert.equal(inactive.status,200);
+  assert.equal((await inactive.json()).status,'inactive');
+  await state.storage.put('subscription:sub_unpaid',{product:'fcr',active:true,priceId:'price_liveFixture',until});
+  // Only the generic legacy read remains available; never authorize FCR from it.
+  assert.equal((await billing.readEntitlements(false)).length,1);
+  const res=await worker.fetch(req(),env);
+  assert.equal(res.status,503);
+  assert.equal((await res.json()).error,'membership_unavailable');
 });

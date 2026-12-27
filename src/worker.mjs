@@ -653,6 +653,8 @@ export class BillingAccount {
       const plan=Object.hasOwn(catalog,row.product)?catalog[row.product]:null;
       if(!row.active||!(row.until>now)||!plan||plan.priceId!==row.priceId)continue;
       if(row.product==='fcr'&&!plan.intro&&!fcrStandardSandboxPolicy(this.env)){
+        // The protected FCR bridge must not derive a paid claim from a legacy subscription row.
+        if(requireVerifiedFcr)fail(503,'fcr_provider_context_unverified');
         const subscription=key.slice('subscription:'.length);
         if(row.standardSandbox===true||await this.state.storage.get(`standardVerified:${subscription}`))continue;
       }
