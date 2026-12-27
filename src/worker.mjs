@@ -1,4 +1,4 @@
-import {FCR_EXCLUSIVE_MARKER,isFcrExclusive,validFcrExclusivePlan,validFcrSubject,fcrExclusiveCheckoutEnabled,validFcrTaxRegistration,fcrExclusiveOffer,validFcrExclusiveConsent,fcrConsentReceipt,fcrConsentMatches,validFcrExclusiveCheckout,validFcrHostedDestination,verifyFcrExclusiveInvoice,fcrExclusiveReceiptMatches,fcrInvoicePaymentIntent,validFcrPaymentIntent,validFcrProviderContext,fcrContextUnbound} from './fcr-exclusive-intro.mjs';
+import {FCR_EXCLUSIVE_MARKER,isFcrExclusive,validFcrExclusivePlan,validFcrSubject,fcrExclusiveCheckoutEnabled,validFcrTaxRegistration,fcrExclusiveOffer,validFcrExclusiveConsent,fcrConsentReceipt,fcrConsentMatches,validFcrExclusiveCheckout,validFcrHostedDestination,verifyFcrExclusiveInvoice,fcrExclusiveReceiptMatches,fcrInvoicePaymentIntent,validFcrPaymentIntent,validFcrProviderContext,fcrContextUnbound,FCR_STANDARD_SANDBOX_PRODUCT,validFcrStandardSandboxPlan,validFcrStandardConsent,validFcrStandardCheckout,fcrStandardSandboxBinding,validFcrStandardPaidReceipt,validFcrStandardConsentReceipt,fcrStandardConsentDigestInput} from './fcr-exclusive-intro.mjs';
 import {createTestOrder,planEntitlement,orderStatus,checkoutTestSubscription,checkoutOneTimeOrder,orderWebhook,validatePurchase,testKey} from './subscriptions.mjs';
 import {handleJbh,JbhOrderBook} from './jbh-orders.mjs';
 import {handleTruthWeaverProof} from './truthweaver-proof.mjs';
@@ -36,7 +36,7 @@ export const PROTECT_LIVE_PLANS=Object.freeze({
 export function stripeConfiguration(env){
   if(env.STRIPE_LIVE==='true')return {accountId:ACCOUNT,products:PRODUCT_IDS};
   let config;try{config=JSON.parse(env.TEST_STRIPE_CONFIG||'null');}catch{fail(503,'sandbox_mapping_required');}
-  if(!config || config.approved!==true || !/^acct_[a-zA-Z0-9]+$/.test(config.accountId||'') || typeof config.verificationReceipt!=='string' || !config.verificationReceipt.length || !config.products || Object.entries(config.products).some(([key,id])=>!Object.hasOwn(PRODUCTS,key)||merchantRoute(key)?.lane!=='core'||!/^prod_[a-zA-Z0-9]+$/.test(id)))fail(503,'sandbox_mapping_required');
+  if(!config || config.approved!==true || !/^acct_[a-zA-Z0-9]+$/.test(config.accountId||'') || typeof config.verificationReceipt!=='string' || !config.verificationReceipt.length || !config.products || Object.entries(config.products).some(([key,id])=>!Object.hasOwn(PRODUCTS,key)||merchantRoute(key)?.lane!=='core'||!(typeof id==='string'&&(/^prod_[a-zA-Z0-9]+$/.test(id)||key==='fcr'&&id===FCR_STANDARD_SANDBOX_PRODUCT))))fail(503,'sandbox_mapping_required');
   const exact=config.products[EXACT_MATCH];
   if(exactSandbox(env)&&exact&&(
     Object.values(PRODUCT_IDS).includes(exact) ||
@@ -99,7 +99,7 @@ export function plans(env){
 // Plan eligibility only; this does not prove provider or checkout readiness.
 export function catalogOfferAvailable(product,plan,env){
   if(!plan || !Object.hasOwn(PRODUCTS,product) || (product===EXACT_MATCH&&(!exactSandbox(env)||env.EXACT_MATCH_SANDBOX_CHECKOUT_ENABLED!=='true')))return false;
-  if(!plan.intro)return !requiresIntro(env)&&!(product==='fcr'&&env.FCR_INTRO_EXCLUSIVE_ENABLED==='true');
+  if(!plan.intro)return product==='fcr'?validFcrStandardSandboxPlan(plan,env):!requiresIntro(env);
   return Boolean(plan.intro.tax&&(isFcrExclusive(product,plan)?fcrExclusiveCheckoutEnabled(product,plan,env):introEnabled(env)));
 }
 // The account-facing sandbox must never advertise a regular-price signup.
@@ -375,7 +375,7 @@ export default {async fetch(request,env){try{
     return json({product,...(plan.intro?introOffer(plan,env):{
       billingMode:env.STRIPE_LIVE==='true'?'live':'test',recurringAmountMinor:plan.unitAmount,
       currency:plan.currency,interval:plan.interval,termsUrl:plan.termsUrl,
-      providerAvailabilityVerified:false})});
+      ...(product==='fcr'?{taxAddedAtCheckout:true,totalKnown:false,renewalConsentRequired:true}:{}),providerAvailabilityVerified:false})});
   }
   if(url.pathname==='/webhook' && request.method==='POST'){
     const raw=await boundedText(request,262144);
@@ -424,7 +424,7 @@ export default {async fetch(request,env){try{
     if(!Object.hasOwn(stripeConfiguration(env).products,input.product))
       return json({error:'product_mapping_required'},503);
   }
-  return routeUser(env,subject,url.pathname,{product:input.product,introConsent:input.introConsent});
+  return routeUser(env,subject,url.pathname,{product:input.product,introConsent:input.introConsent,standardConsent:input.standardConsent});
 }catch(e){return json({error:e.status?e.message:'internal_error'},e.status||500);}}};
 
 export class BillingAccount {
@@ -446,6 +446,12 @@ export class BillingAccount {
     if(path==='/checkout'&&input.product===EXACT_MATCH&&this.env.EXACT_MATCH_SANDBOX_CHECKOUT_ENABLED!=='true')fail(503,'exact_match_sandbox_checkout_paused');
     if(path==='/checkout'&&this.env.APPROVED_REFUND_POLICY!=='account_hold')fail(503,'refund_policy_not_approved');
     if(path==='/checkout'&&await this.isSuspended())fail(409,'billing_account_suspended');
+    const standardFcr=path==='/checkout'&&input.product==='fcr'&&!selectedPlan.intro;
+    if(standardFcr){
+      if(!validFcrStandardSandboxPlan(selectedPlan,this.env))fail(503,'fcr_standard_sandbox_unavailable');
+      if(!validFcrSubject(input.subject,this.env))fail(403,'invalid_identity');
+      if(!validFcrStandardConsent(input.standardConsent,selectedPlan))fail(409,'renewal_consent_required');
+    }
     // A promised $1 first month must never silently turn into regular-price checkout.
     if(path==='/checkout'&&!selectedPlan.intro&&(input.introConsent!==undefined||requiresIntro(this.env)||(input.product==='fcr'&&this.env.FCR_INTRO_EXCLUSIVE_ENABLED==='true')))fail(503,'introductory_offer_required');
     if(path==='/checkout'&&selectedPlan.intro){
@@ -479,10 +485,11 @@ export class BillingAccount {
       const s=await stripe(this.env,'billing_portal/sessions','POST',{customer,return_url:`${this.env.APP_ORIGIN}/account`});return json({url:s.url});
     }
     const p=selectedPlan;const exclusiveFcr=isFcrExclusive(input.product,p);
-    const fcrContext=exclusiveFcr?fcrBillingContext(this.env):null;
+    const fcrContext=exclusiveFcr||standardFcr?fcrBillingContext(this.env):null;
     const rights=await this.readEntitlements();if(rights.some(x=>x.product===input.product))fail(409,'already_subscribed');
     const price=await stripe(this.env,`prices/${encodeURIComponent(p.priceId)}?expand%5B%5D=product`);
     if(!price.product?.active || price.product.livemode!==(this.env.STRIPE_LIVE==='true') || price.product?.id!==stripeConfiguration(this.env).products[input.product] || !price.active || price.livemode!==(this.env.STRIPE_LIVE==='true') || price.unit_amount!==p.unitAmount || price.currency!==p.currency || price.recurring?.interval!==p.interval || price.recurring?.interval_count!==1 || price.recurring?.usage_type==='metered')fail(503,'price_configuration_mismatch');
+    if(standardFcr&&(price.id!==p.priceId||price.tax_behavior!=='exclusive'))fail(503,'price_configuration_mismatch');
     const introTax=p.intro?.tax;
     if(introTax && (price.tax_behavior!==introTax.behavior ||
        price.product.tax_code!==introTax.productCode)) fail(503,'introductory_tax_configuration_mismatch');
@@ -501,7 +508,7 @@ export class BillingAccount {
     const returnAccountUrl=input.returnAccountUrl||`${this.env.APP_ORIGIN}/account`;
     // Preserve existing checkout attempt fingerprints for the original return path.
     const returnTarget=returnAccountUrl.endsWith('/account')?returnAccountUrl.slice(0,-8):returnAccountUrl;
-    const fingerprint=await digest(JSON.stringify([p.priceId,p.unitAmount,p.currency,p.interval,p.entitlements,p.termsUrl,returnTarget,'automatic_tax_v1',...(p.intro?[p.intro]:[])]));
+    const fingerprint=await digest(JSON.stringify([p.priceId,p.unitAmount,p.currency,p.interval,p.entitlements,p.termsUrl,returnTarget,'automatic_tax_v1',...(p.intro?[p.intro]:[]),...(standardFcr?[fcrContext,'fcr_standard_sandbox_v1']:[])]));
     let attempt=await this.state.storage.get(`checkout:${input.product}`);
     // Upgrade any pre-release string receipt to an explicit attempt record.
     if(typeof attempt==='string')attempt={id:attempt};
@@ -519,6 +526,12 @@ export class BillingAccount {
             if(!fcrConsentMatches(consent,p,customer,input.subject,fcrContext)||consent.session!==session.id||
               session.client_reference_id!==input.subject||session.metadata?.jusspay_product!=='fcr'||
               !validFcrHostedDestination(session))fail(503,'checkout_context_mismatch');
+          }
+          if(standardFcr){
+            const consent=await this.state.storage.get('standardConsent:fcr');
+            if(!await this.standardConsentMatches(consent,p,customer,input.subject,fcrContext)||consent.session!==session.id||
+               session.client_reference_id!==input.subject||session.metadata?.jusspay_product!=='fcr'||
+               !validFcrStandardCheckout(session)||!validFcrHostedDestination(session))fail(503,'checkout_context_mismatch');
           }
           if(!validAutomaticTax(session))fail(503,'checkout_tax_configuration_mismatch');
           if(!validCheckoutDestination(session))fail(503,'checkout_destination_invalid');
@@ -562,7 +575,8 @@ export class BillingAccount {
     if(p.intro && !(exclusiveFcr?validFcrExclusiveCheckout(s,this.env):validIntroCheckout(s,this.env)))
        fail(503,'introductory_checkout_total_mismatch');
     if(!validAutomaticTax(s))fail(503,'checkout_tax_configuration_mismatch');
-    if(!(exclusiveFcr?validFcrHostedDestination(s):validCheckoutDestination(s)))fail(503,'checkout_destination_invalid');
+    if(standardFcr&&!validFcrStandardCheckout(s))fail(503,'checkout_context_mismatch');
+    if(!(exclusiveFcr||standardFcr?validFcrHostedDestination(s):validCheckoutDestination(s)))fail(503,'checkout_destination_invalid');
     // The provider response must describe this exact server-authored checkout
     // before its destination or identity can be exposed or persisted.
     if(s.customer!==customer||s.client_reference_id!==input.subject)fail(403,'checkout_identity_mismatch');
@@ -578,6 +592,18 @@ export class BillingAccount {
           firstInvoiceAmountMinor:100,renewalAmountMinor:p.unitAmount,
           currency:'usd',interval:'month',termsUrl:p.termsUrl,capturedAt:Date.now()
         });
+      });
+    }else if(standardFcr){
+      const acceptance={...input.standardConsent};
+      const consent={...fcrStandardSandboxBinding(p,customer,input.subject,fcrContext),session:s.id,
+        attemptCreatedAt:attempt.createdAt,capturedAt:Date.now(),acceptance};
+      consent.consentDigest=await digest(fcrStandardConsentDigestInput(consent));
+      await this.state.storage.transaction(async txn=>{
+        const original=await txn.get(`standardConsentSession:${s.id}`);
+        if(original)fail(409,'checkout_reconciliation_required');
+        await txn.put('checkout:fcr',{...attempt,id:s.id});
+        await txn.put('standardConsent:fcr',consent);
+        await txn.put(`standardConsentSession:${s.id}`,consent);
       });
     }else await this.state.storage.put(`checkout:${input.product}`,{...attempt,id:s.id});
     return json({url:s.url,checkoutSessionId:s.id,...(p.intro?introOffer(p,this.env):{})});
@@ -620,6 +646,14 @@ export class BillingAccount {
     for(const [key,row] of rows){
       const plan=Object.hasOwn(catalog,row.product)?catalog[row.product]:null;
       if(!row.active||!(row.until>now)||!plan||plan.priceId!==row.priceId)continue;
+      if(row.product==='fcr'&&!plan.intro){
+        if(!validFcrStandardSandboxPlan(plan,this.env))continue;
+        const subject=await this.state.storage.get('subject'),subscription=key.slice('subscription:'.length);
+        const receipt=await this.state.storage.get(`standardVerified:${subscription}`);
+        let context;try{context=fcrBillingContext(this.env);}catch{continue;}
+        if(!validFcrSubject(subject,this.env)||!await this.standardPaidReceiptMatches(receipt,plan,customer,subject,context,subscription)||receipt.paidUntil<row.until)continue;
+        try{await account(this.env);}catch{continue;}
+      }
       if(plan.intro?.tax){
         const subscription=key.slice('subscription:'.length);
         const receipt=await this.state.storage.get(`introVerified:${subscription}`);
@@ -650,6 +684,7 @@ export class BillingAccount {
     const items=s.items?.data || [];const item=items.length===1?items[0]:null;
     const until=item?.current_period_end || s.current_period_end || 0;
     if(isFcrExclusive(product,p))return this.fcrExclusiveSubscriptionRow({s,p,item,until,subscription,customerId,subject});
+    if(product==='fcr'&&!p?.intro)return this.fcrStandardSandboxSubscriptionRow({s,p,item,until,subscription,customerId,subject});
     let introVerified=true;
     let entitlementUntil=until;
     const strictPaidPeriod=product===EXACT_MATCH||Object.hasOwn(PROTECT_LIVE_PLANS,product);
@@ -710,6 +745,93 @@ export class BillingAccount {
     return {status:s.status,row:{product:product||null,priceId:item?.price?.id||null,
       active:Boolean(p && introVerified && s.status==='active' && item?.price?.id===p.priceId &&
         item.quantity===1 && entitlementUntil>Date.now()/1000),entitlements:p?.entitlements||[],until:entitlementUntil}};
+  }
+  async fcrStandardSandboxSubscriptionRow({s,p,item,until,subscription,customerId,subject}){
+    const result=paidUntil=>({status:s.status,row:{product:'fcr',priceId:item?.price?.id||null,active:s.status==='active'&&paidUntil>Date.now()/1000,entitlements:p?.entitlements||[],until:paidUntil}});
+    if(!validFcrStandardSandboxPlan(p,this.env)||!validFcrSubject(subject,this.env))return result(0);
+    const context=fcrBillingContext(this.env),productId=context.stripeProductId;
+    if(s.id!==subscription||s.livemode!==false||s.status!=='active'||s.items?.has_more!==false||
+       item?.quantity!==1||item.price?.id!==p.priceId||(typeof item.price.product==='string'?item.price.product:item.price.product?.id)!==productId||
+       item.price.unit_amount!==1500||item.price.currency!=='usd'||item.price.tax_behavior!=='exclusive'||
+       item.price.recurring?.interval!=='month'||item.price.recurring?.interval_count!==1||item.price.recurring?.usage_type==='metered'||
+       !Number.isSafeInteger(until)||until<=Date.now()/1000||s.automatic_tax?.enabled!==true||s.metadata?.jusspay_intro!==undefined)return result(0);
+    await account(this.env);
+    const key=`standardVerified:${subscription}`,existing=await this.state.storage.get(key),invoiceId=typeof s.latest_invoice==='string'?s.latest_invoice:s.latest_invoice?.id;
+    if(existing&&!await this.standardPaidReceiptMatches(existing,p,customerId,subject,context,subscription))return result(0);
+    if(existing&&until<=existing.paidUntil)return result(until);
+    if(!/^in_[A-Za-z0-9_]+$/.test(invoiceId||''))return result(existing?.paidUntil||0);
+    let checkout=null,consent=null;
+    if(!existing){
+      consent=await this.state.storage.get('standardConsent:fcr');
+      if(!await this.standardConsentMatches(consent,p,customerId,subject,context))return result(0);
+      checkout=await stripe(this.env,`checkout/sessions/${encodeURIComponent(consent.session)}`);
+      if(checkout.id!==consent.session||checkout.customer!==customerId||checkout.client_reference_id!==subject||
+         checkout.metadata?.jusspay_product!=='fcr'||(typeof checkout.subscription==='string'?checkout.subscription:checkout.subscription?.id)!==subscription||
+         !validFcrStandardCheckout(checkout,{paid:true}))return result(0);
+    }
+    const invoice=await stripe(this.env,`invoices/${encodeURIComponent(invoiceId)}?expand%5B%5D=discounts`);
+    const proof=verifyFcrExclusiveInvoice(invoice,{invoiceId,customer:customerId,subscription,plan:p,productId,until,livemode:false,
+      standardSandbox:true,renewal:!!existing,previousUntil:existing?.paidUntil});
+    if(!proof||(checkout&&(checkout.amount_total!==proof.totalMinor||invoice.lines.data[0].period.start<Math.floor(consent.capturedAt/1000)-300||until<=Math.floor(consent.capturedAt/1000))))return result(existing?.paidUntil||0);
+    const payment=await this.confirmFcrInvoicePayment(invoice,customerId,false,proof.totalMinor);
+    if(!payment)return result(existing?.paidUntil||0);
+    const receipt={...fcrStandardSandboxBinding(p,customerId,subject,context),subscription,
+      consentSession:existing?.consentSession||consent.session,consentDigest:existing?.consentDigest||consent.consentDigest,
+      invoiceId,paymentIntentId:payment,periodStart:invoice.lines.data[0].period.start,paidUntil:until,
+      subtotalPaid:proof.subtotalMinor,taxPaid:proof.taxMinor,amountPaid:proof.totalMinor,currency:'usd',interval:'month',taxBehavior:'exclusive'};
+    const committed=await this.state.storage.transaction(async txn=>{
+      const current=await txn.get(key);
+      if(JSON.stringify(current)!==JSON.stringify(existing))return false;
+      const firstKey=`standardFirst:${subscription}`,first=await txn.get(firstKey);
+      if(existing?!first:!!first)return false;
+      const claim=this.standardProofClaim(receipt);
+      const claimKeys=[`standardInvoice:${invoiceId}`,`standardPayment:${payment}`,`standardPeriod:${subscription}:${receipt.periodStart}`];
+      // Claims are immutable within this authenticated billing-account DO.
+      for(const k of claimKeys)if(await txn.get(k))return false;
+      if(!existing) {
+        const sessionKey=`standardSession:${receipt.consentSession}`;
+        if(await txn.get(sessionKey))return false;
+        const currentConsent=await txn.get('standardConsent:fcr');
+        if(currentConsent?.consentDigest!==receipt.consentDigest)return false;
+        await txn.put(firstKey,receipt);
+        await txn.put(sessionKey,{subscription,consentDigest:receipt.consentDigest});
+      }
+      for(const k of claimKeys)await txn.put(k,claim);
+      await txn.put(key,receipt);
+      return true;
+    });
+    return result(committed?until:existing?.paidUntil||0);
+  }
+  async standardConsentMatches(consent,p,customer,subject,context){
+    if(!validFcrStandardConsentReceipt(consent,p,customer,subject,context)||
+      await digest(fcrStandardConsentDigestInput(consent))!==consent.consentDigest)return false;
+    const original=await this.state.storage.get(`standardConsentSession:${consent.session}`);
+    return validFcrStandardConsentReceipt(original,p,customer,subject,context)&&
+      original.consentDigest===consent.consentDigest&&await digest(fcrStandardConsentDigestInput(original))===original.consentDigest;
+  }
+  standardProofClaim(r){return {subscription:r.subscription,invoiceId:r.invoiceId,paymentIntentId:r.paymentIntentId,
+    periodStart:r.periodStart,paidUntil:r.paidUntil,consentDigest:r.consentDigest,consentSession:r.consentSession,
+    customer:r.customer,subject:r.subject,priceId:r.priceId,termsUrl:r.termsUrl,entitlement:r.entitlement,
+    stripeAccountId:r.stripeAccountId,stripeProductId:r.stripeProductId,stripeLivemode:r.stripeLivemode,
+    subtotalPaid:r.subtotalPaid,taxPaid:r.taxPaid,amountPaid:r.amountPaid,currency:r.currency,interval:r.interval,taxBehavior:r.taxBehavior};}
+  async standardPaidReceiptMatches(receipt,p,customer,subject,context,subscription){
+    if(!validFcrStandardPaidReceipt(receipt,p,customer,subject,context,subscription))return false;
+    const first=await this.state.storage.get(`standardFirst:${subscription}`);
+    if(!validFcrStandardPaidReceipt(first,p,customer,subject,context,subscription)||
+      first.consentSession!==receipt.consentSession||first.consentDigest!==receipt.consentDigest||
+      first.paidUntil>receipt.paidUntil||
+      (first.paidUntil!==receipt.paidUntil&&first.paidUntil>receipt.periodStart))return false;
+    const consent=await this.state.storage.get(`standardConsentSession:${receipt.consentSession}`);
+    if(!await this.standardConsentMatches(consent,p,customer,subject,context)||consent.consentDigest!==receipt.consentDigest)return false;
+    const sessionClaim=await this.state.storage.get(`standardSession:${receipt.consentSession}`);
+    if(sessionClaim?.subscription!==subscription||sessionClaim.consentDigest!==receipt.consentDigest)return false;
+    for(const r of [first,receipt]){
+      const expected=JSON.stringify(this.standardProofClaim(r));
+      for(const k of [`standardInvoice:${r.invoiceId}`,`standardPayment:${r.paymentIntentId}`,`standardPeriod:${subscription}:${r.periodStart}`]){
+        if(JSON.stringify(await this.state.storage.get(k))!==expected)return false;
+      }
+    }
+    return true;
   }
   async fcrExclusiveSubscriptionRow({s,p,item,until,subscription,customerId,subject}){
     const context=fcrBillingContext(this.env),productId=context.stripeProductId;

@@ -41,9 +41,11 @@ test('live standard recurring plans do not require an unauthorized $1 introducto
     STRIPE_LIVE: 'true',
     LIVE_INTRODUCTORY_OFFERS_ENABLED: 'false',
   };
-  for (const product of ['promptos', 'chief', 'thinktank', 'sol', 'fcr']) {
+  for (const product of ['promptos', 'chief', 'thinktank', 'sol']) {
     assert.equal(catalogOfferAvailable(product, standardPlan, liveWithoutIntro), true, product);
   }
+  // Standard FCR live proof is not activated by the separate test-only preparation.
+  assert.equal(catalogOfferAvailable('fcr', standardPlan, liveWithoutIntro), false);
 });
 
 test('a live environment flag cannot authorize an introductory plan', () => {
