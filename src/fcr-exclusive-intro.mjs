@@ -2,6 +2,7 @@
 // No product/price/coupon IDs or live credentials are embedded here.
 export const FCR_EXCLUSIVE_MARKER='usd_100_plus_tax_first_month_v1';
 export const isFcrExclusive=(product,p)=>product==='fcr'&&p?.intro?.tax?.behavior==='exclusive';
+export const FCR_STANDARD_SANDBOX_PRODUCT='prod_fcr_pro_sandbox_v1';
 const minor=x=>Number.isSafeInteger(x)&&x>=0;
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const issuerPattern=/^https:\/\/[a-z0-9-]+\.supabase\.co\/auth\/v1$/;
@@ -61,7 +62,8 @@ export function validFcrExclusiveConsent(value,p){
 // explicitly approved product mapping, never from customer request input.
 export function validFcrProviderContext(c){
   return !!c&&/^acct_[A-Za-z0-9]+$/.test(c.stripeAccountId||'')&&
-    /^prod_[A-Za-z0-9]+$/.test(c.stripeProductId||'')&&typeof c.stripeLivemode==='boolean';
+    (typeof c.stripeProductId==='string'&&(/^prod_[A-Za-z0-9]+$/.test(c.stripeProductId)||
+      c.stripeLivemode===false&&c.stripeProductId===FCR_STANDARD_SANDBOX_PRODUCT))&&typeof c.stripeLivemode==='boolean';
 }
 export function fcrContextUnbound(r){
   return !!r&&['stripeAccountId','stripeProductId','stripeLivemode'].every(k=>!Object.hasOwn(r,k));
@@ -122,8 +124,9 @@ function taxBreakdown(modernRows,legacyRows){
     modern!==null&&legacy!==null&&modern!==legacy)return null;
   return modern??legacy;
 }
-export function verifyFcrExclusiveInvoice(i,{invoiceId,customer,subscription,plan,productId,until,livemode,renewal=false,previousUntil=null}){
-  const tax=taxBreakdown(i?.total_taxes,i?.total_tax_amounts),net=renewal?1500:100,discount=renewal?0:1400;
+export function verifyFcrExclusiveInvoice(i,{invoiceId,customer,subscription,plan,productId,until,livemode,renewal=false,previousUntil=null,standardSandbox=false}){
+  if(standardSandbox&&livemode!==false)return null;
+  const tax=taxBreakdown(i?.total_taxes,i?.total_tax_amounts),net=renewal||standardSandbox?1500:100,discount=renewal||standardSandbox?0:1400;
   const sub=typeof i?.subscription==='string'?i.subscription:i?.parent?.subscription_details?.subscription;
   const lines=i?.lines?.data,line=Array.isArray(lines)&&lines.length===1?lines[0]:null;
   const price=line?.price?.id||line?.pricing?.price_details?.price;
@@ -139,7 +142,7 @@ export function verifyFcrExclusiveInvoice(i,{invoiceId,customer,subscription,pla
     i.lines?.has_more!==false||!line||line.quantity!==1||line.currency!=='usd'||line.amount!==1500||
     price!==plan.priceId||(typeof product==='string'?product:product?.id)!==productId||lineTax!==tax||line.period?.end!==until||!Number.isSafeInteger(line.period?.start)||line.period.start>=until||
     renewal&&line.period.start!==previousUntil||!Array.isArray(expanded))return null;
-  if(renewal){
+  if(renewal||standardSandbox){
     if(discounts!==null&&(!Array.isArray(discounts)||discounts.length)||expanded.length||lineDiscount!==null&&(!Array.isArray(lineDiscount)||lineDiscount.length))return null;
   }else{
     if(!Array.isArray(discounts)||discounts.length!==1||discounts[0]?.amount!==discount||expanded.length!==1||
@@ -177,4 +180,63 @@ export function validFcrPaymentIntent(p,{id,customer,livemode,total}){
   return p?.id===id&&p.customer===customer&&p.livemode===livemode&&p.currency==='usd'&&
     p.status==='succeeded'&&p.amount===total&&p.amount_received===total&&
     /^ch_[A-Za-z0-9_]+$/.test(intentId(p.latest_charge)||'');
+}
+
+// Standard FCR proof is source preparation for the isolated test merchant only.
+// Existing live and introductory lanes are not activated by this contract.
+export function validFcrStandardSandboxPlan(p,env){
+  let mapping;try{mapping=JSON.parse(env.TEST_STRIPE_CONFIG||'null');}catch{return false;}
+  return mapping?.approved===true&&mapping.products?.fcr===FCR_STANDARD_SANDBOX_PRODUCT&& env.STRIPE_LIVE==='false'&&env.FCR_STANDARD_SANDBOX_ENABLED==='true'&&
+    /^(sk|rk)_test_/.test(env.STRIPE_SECRET_KEY||'')&&env.INTRODUCTORY_OFFERS_ENABLED!=='true'&&
+    env.FCR_INTRO_EXCLUSIVE_ENABLED!=='true'&&p?.approved===true&&p.intro===undefined&&
+    p.unitAmount===1500&&p.currency==='usd'&&p.interval==='month'&&
+    /^fcr\.[a-z0-9_.-]{1,95}$/.test(env.FCR_ENTITLEMENT_CODE||'')&&p.entitlements?.length===1&&
+    p.entitlements[0]===env.FCR_ENTITLEMENT_CODE&&issuerPattern.test(env.FCR_ENTITLEMENT_ISSUER||'')&&
+    approvedTerms(p.termsUrl,{FCR_INTRO_EXCLUSIVE_TERMS_URL:env.FCR_STANDARD_SANDBOX_TERMS_URL});
+}
+export function validFcrStandardConsent(c,p){
+  return !!c&&typeof c==='object'&&!Array.isArray(c)&&Object.keys(c).sort().join(',')===
+    'acceptsAutomaticRenewal,acceptsTaxAdded,acceptsTerms,currency,interval,recurringSubtotalMinor,termsUrl'&&
+    c.acceptsTerms===true&&c.acceptsAutomaticRenewal===true&&c.acceptsTaxAdded===true&&
+    c.recurringSubtotalMinor===1500&&c.currency==='usd'&&c.interval==='month'&&c.termsUrl===p.termsUrl;
+}
+export function validFcrStandardCheckout(s,{paid=false}={}){
+  const d=s?.total_details;
+  return !!s&&s.mode==='subscription'&&s.livemode===false&&s.currency==='usd'&&s.amount_subtotal===1500&&
+    d?.amount_discount===0&&d.amount_shipping===0&&minor(d.amount_tax)&&s.amount_total===1500+d.amount_tax&&
+    s.automatic_tax?.enabled===true&&s.billing_address_collection==='required'&&s.metadata?.jusspay_intro===undefined&&
+    (paid?s.status==='complete'&&s.payment_status==='paid'&&s.automatic_tax.status==='complete':
+      s.status==='open'&&s.payment_status==='unpaid'&&['complete','requires_location_inputs'].includes(s.automatic_tax.status));
+}
+export function fcrStandardSandboxBinding(p,customer,subject,context){
+  return {customer,subject,priceId:p.priceId,termsUrl:p.termsUrl,entitlement:p.entitlements[0],...context};
+}
+export function fcrStandardSandboxMatches(receipt,p,customer,subject,context){
+  if(!receipt||!fcrContextMatches(receipt,context)||!customer||!subject)return false;
+  const binding=fcrStandardSandboxBinding(p,customer,subject,context);
+  return Object.entries(binding).every(([key,value])=>receipt[key]===value);
+}
+export function validFcrStandardConsentReceipt(r,p,customer,subject,context){
+  return fcrStandardSandboxMatches(r,p,customer,subject,context)&&
+    /^cs_test_[A-Za-z0-9_]+$/.test(r.session||'')&&
+    Number.isSafeInteger(r.attemptCreatedAt)&&r.attemptCreatedAt>0&&
+    Number.isSafeInteger(r.capturedAt)&&r.capturedAt>=r.attemptCreatedAt&&
+    r.capturedAt-r.attemptCreatedAt<=23*60*60*1000&&r.capturedAt<=Date.now()&&
+    validFcrStandardConsent(r.acceptance,p)&&/^[a-f0-9]{64}$/.test(r.consentDigest||'');
+}
+export function fcrStandardConsentDigestInput(r){
+  return JSON.stringify(['fcr-standard-consent-v2',r.session,r.customer,r.subject,r.priceId,r.termsUrl,r.entitlement,
+    r.stripeAccountId,r.stripeProductId,r.stripeLivemode,r.attemptCreatedAt,r.capturedAt,
+    r.acceptance?.acceptsTerms,r.acceptance?.acceptsAutomaticRenewal,r.acceptance?.acceptsTaxAdded,
+    r.acceptance?.recurringSubtotalMinor,r.acceptance?.currency,r.acceptance?.interval,r.acceptance?.termsUrl]);
+}
+export function validFcrStandardPaidReceipt(r,p,customer,subject,context,subscription){
+  return fcrStandardSandboxMatches(r,p,customer,subject,context)&&
+    /^sub_[A-Za-z0-9_]+$/.test(subscription||'')&&r.subscription===subscription&&
+    /^cs_test_[A-Za-z0-9_]+$/.test(r.consentSession||'')&&/^[a-f0-9]{64}$/.test(r.consentDigest||'')&&
+    Number.isSafeInteger(r.periodStart)&&r.periodStart>0&&
+    typeof r.invoiceId==='string'&&/^in_[A-Za-z0-9_]+$/.test(r.invoiceId)&&
+    typeof r.paymentIntentId==='string'&&/^pi_[A-Za-z0-9_]+$/.test(r.paymentIntentId)&&
+    Number.isSafeInteger(r.paidUntil)&&r.paidUntil>r.periodStart&&r.subtotalPaid===1500&&minor(r.taxPaid)&&
+    r.amountPaid===1500+r.taxPaid&&r.currency==='usd'&&r.interval==='month'&&r.taxBehavior==='exclusive';
 }
