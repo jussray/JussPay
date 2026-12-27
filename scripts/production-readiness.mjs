@@ -20,6 +20,10 @@ const exclusiveFlagValid=list=>Array.isArray(list)&&(
   flag(list,'FCR_INTRO_EXCLUSIVE_ENABLED','true')||flag(list,'FCR_INTRO_EXCLUSIVE_ENABLED','false'));
 const metadataOfferAvailable=(id,plan,env,list)=>{
   if(id==='fcr'&&!exclusiveFlagValid(list))return false;
+  // A standard sandbox flag (even ambiguous metadata) cannot make a live
+  // standard offer eligible. Existing absent/false metadata is unchanged.
+  if(id==='fcr'&&!plan?.intro&&list.some(b=>b?.name==='FCR_STANDARD_SANDBOX_ENABLED')&&
+    !flag(list,'FCR_STANDARD_SANDBOX_ENABLED','false'))return false;
   return isFcrExclusive(id,plan)
     ? env.STRIPE_LIVE==='true'&&fcrExclusiveMetadataEnabled(id,plan,env)&&cred(list,'STRIPE_SECRET_KEY')&&cred(list,'FCR_ENTITLEMENT_BRIDGE_KEY')
     : catalogOfferAvailable(id,plan,env);

@@ -96,10 +96,15 @@ export function plans(env){
   }
   return values;
 }
+// The new standard FCR proof is a separate test-only lane. Existing live
+// eligibility is retained only with the sandbox flag absent or exactly false;
+// no sandbox consent or paid ledger may be interpreted as live authority.
+const fcrStandardSandboxPolicy=env=>env.STRIPE_LIVE!=='true'||
+  (env.FCR_STANDARD_SANDBOX_ENABLED!==undefined&&env.FCR_STANDARD_SANDBOX_ENABLED!=='false');
 // Plan eligibility only; this does not prove provider or checkout readiness.
 export function catalogOfferAvailable(product,plan,env){
   if(!plan || !Object.hasOwn(PRODUCTS,product) || (product===EXACT_MATCH&&(!exactSandbox(env)||env.EXACT_MATCH_SANDBOX_CHECKOUT_ENABLED!=='true')))return false;
-  if(!plan.intro)return product==='fcr'?validFcrStandardSandboxPlan(plan,env):!requiresIntro(env);
+  if(!plan.intro)return product==='fcr'&&fcrStandardSandboxPolicy(env)?validFcrStandardSandboxPlan(plan,env):!requiresIntro(env)&&!(product==='fcr'&&env.FCR_INTRO_EXCLUSIVE_ENABLED==='true');
   return Boolean(plan.intro.tax&&(isFcrExclusive(product,plan)?fcrExclusiveCheckoutEnabled(product,plan,env):introEnabled(env)));
 }
 // The account-facing sandbox must never advertise a regular-price signup.
@@ -375,7 +380,7 @@ export default {async fetch(request,env){try{
     return json({product,...(plan.intro?introOffer(plan,env):{
       billingMode:env.STRIPE_LIVE==='true'?'live':'test',recurringAmountMinor:plan.unitAmount,
       currency:plan.currency,interval:plan.interval,termsUrl:plan.termsUrl,
-      ...(product==='fcr'?{taxAddedAtCheckout:true,totalKnown:false,renewalConsentRequired:true}:{}),providerAvailabilityVerified:false})});
+      ...(product==='fcr'&&fcrStandardSandboxPolicy(env)?{taxAddedAtCheckout:true,totalKnown:false,renewalConsentRequired:true}:{}),providerAvailabilityVerified:false})});
   }
   if(url.pathname==='/webhook' && request.method==='POST'){
     const raw=await boundedText(request,262144);
@@ -446,7 +451,8 @@ export class BillingAccount {
     if(path==='/checkout'&&input.product===EXACT_MATCH&&this.env.EXACT_MATCH_SANDBOX_CHECKOUT_ENABLED!=='true')fail(503,'exact_match_sandbox_checkout_paused');
     if(path==='/checkout'&&this.env.APPROVED_REFUND_POLICY!=='account_hold')fail(503,'refund_policy_not_approved');
     if(path==='/checkout'&&await this.isSuspended())fail(409,'billing_account_suspended');
-    const standardFcr=path==='/checkout'&&input.product==='fcr'&&!selectedPlan.intro;
+    const standardFcr=path==='/checkout'&&input.product==='fcr'&&!selectedPlan.intro&&fcrStandardSandboxPolicy(this.env);
+    if(path==='/checkout'&&input.product==='fcr'&&input.standardConsent!==undefined&&!standardFcr)fail(503,'fcr_standard_sandbox_unavailable');
     if(standardFcr){
       if(!validFcrStandardSandboxPlan(selectedPlan,this.env))fail(503,'fcr_standard_sandbox_unavailable');
       if(!validFcrSubject(input.subject,this.env))fail(403,'invalid_identity');
@@ -646,7 +652,11 @@ export class BillingAccount {
     for(const [key,row] of rows){
       const plan=Object.hasOwn(catalog,row.product)?catalog[row.product]:null;
       if(!row.active||!(row.until>now)||!plan||plan.priceId!==row.priceId)continue;
-      if(row.product==='fcr'&&!plan.intro){
+      if(row.product==='fcr'&&!plan.intro&&!fcrStandardSandboxPolicy(this.env)){
+        const subscription=key.slice('subscription:'.length);
+        if(row.standardSandbox===true||await this.state.storage.get(`standardVerified:${subscription}`))continue;
+      }
+      if(row.product==='fcr'&&!plan.intro&&fcrStandardSandboxPolicy(this.env)){
         if(!validFcrStandardSandboxPlan(plan,this.env))continue;
         const subject=await this.state.storage.get('subject'),subscription=key.slice('subscription:'.length);
         const receipt=await this.state.storage.get(`standardVerified:${subscription}`);
@@ -684,7 +694,7 @@ export class BillingAccount {
     const items=s.items?.data || [];const item=items.length===1?items[0]:null;
     const until=item?.current_period_end || s.current_period_end || 0;
     if(isFcrExclusive(product,p))return this.fcrExclusiveSubscriptionRow({s,p,item,until,subscription,customerId,subject});
-    if(product==='fcr'&&!p?.intro)return this.fcrStandardSandboxSubscriptionRow({s,p,item,until,subscription,customerId,subject});
+    if(product==='fcr'&&!p?.intro&&fcrStandardSandboxPolicy(this.env))return this.fcrStandardSandboxSubscriptionRow({s,p,item,until,subscription,customerId,subject});
     let introVerified=true;
     let entitlementUntil=until;
     const strictPaidPeriod=product===EXACT_MATCH||Object.hasOwn(PROTECT_LIVE_PLANS,product);
@@ -747,7 +757,7 @@ export class BillingAccount {
         item.quantity===1 && entitlementUntil>Date.now()/1000),entitlements:p?.entitlements||[],until:entitlementUntil}};
   }
   async fcrStandardSandboxSubscriptionRow({s,p,item,until,subscription,customerId,subject}){
-    const result=paidUntil=>({status:s.status,row:{product:'fcr',priceId:item?.price?.id||null,active:s.status==='active'&&paidUntil>Date.now()/1000,entitlements:p?.entitlements||[],until:paidUntil}});
+    const result=paidUntil=>({status:s.status,row:{product:'fcr',standardSandbox:true,priceId:item?.price?.id||null,active:s.status==='active'&&paidUntil>Date.now()/1000,entitlements:p?.entitlements||[],until:paidUntil}});
     if(!validFcrStandardSandboxPlan(p,this.env)||!validFcrSubject(subject,this.env))return result(0);
     const context=fcrBillingContext(this.env),productId=context.stripeProductId;
     if(s.id!==subscription||s.livemode!==false||s.status!=='active'||s.items?.has_more!==false||

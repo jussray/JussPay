@@ -41,11 +41,11 @@ test('live standard recurring plans do not require an unauthorized $1 introducto
     STRIPE_LIVE: 'true',
     LIVE_INTRODUCTORY_OFFERS_ENABLED: 'false',
   };
-  for (const product of ['promptos', 'chief', 'thinktank', 'sol']) {
+  for (const product of ['promptos', 'chief', 'thinktank', 'sol', 'fcr']) {
     assert.equal(catalogOfferAvailable(product, standardPlan, liveWithoutIntro), true, product);
   }
-  // Standard FCR live proof is not activated by the separate test-only preparation.
-  assert.equal(catalogOfferAvailable('fcr', standardPlan, liveWithoutIntro), false);
+  // The new sandbox flag cannot authorize the pre-existing live offer.
+  assert.equal(catalogOfferAvailable('fcr', standardPlan, {...liveWithoutIntro,FCR_STANDARD_SANDBOX_ENABLED:'true'}), false);
 });
 
 test('a live environment flag cannot authorize an introductory plan', () => {
@@ -97,4 +97,12 @@ test('standard PromptOS site billing exposes recurring terms without an introduc
     termsUrl: standardPlan.termsUrl,
     providerAvailabilityVerified: false,
   });
+});
+
+test('legacy live exclusive selection cannot advertise an ordinary FCR plan',()=>{
+  for(const sandbox of [undefined,'false']){
+    const env={STRIPE_LIVE:'true',LIVE_INTRODUCTORY_OFFERS_ENABLED:'false',FCR_INTRO_EXCLUSIVE_ENABLED:'true',FCR_STANDARD_SANDBOX_ENABLED:sandbox};
+    assert.equal(catalogOfferAvailable('fcr',standardPlan,env),false);
+    for(const product of ['promptos','chief','thinktank','sol'])assert.equal(catalogOfferAvailable(product,standardPlan,env),true,product);
+  }
 });

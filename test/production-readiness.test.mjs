@@ -242,3 +242,27 @@ test('legacy FCR configuration rejects malformed or ambiguous explicit exclusive
   assert.equal(r.liveChargingVerified,false);
  }
 });
+
+test('standard FCR sandbox flags cannot confer live readiness or alter other product metadata',()=>{
+  for(const bindings of [[text('FCR_STANDARD_SANDBOX_ENABLED','true')],[text('FCR_STANDARD_SANDBOX_ENABLED','yes')],[secret('FCR_STANDARD_SANDBOX_ENABLED')],[text('FCR_STANDARD_SANDBOX_ENABLED','false'),text('FCR_STANDARD_SANDBOX_ENABLED','false')]]){
+    const v=complete();v.core.push(...bindings);
+    const r=auditJussPayProduction(v);
+    assert.equal(r.fcrConfigurationReady,false);
+    assert.equal(r.subscriptionConfigurationReady,true);
+    assert.equal(r.liveChargingVerified,false);
+  }
+  const off=complete();off.core.push(text('FCR_STANDARD_SANDBOX_ENABLED','false'));
+  assert.equal(auditJussPayProduction(off).fcrConfigurationReady,true);
+});
+
+test('legacy live configuration with exclusive selection rejects standard FCR readiness',()=>{
+  for(const sandbox of [undefined,'false']){
+    const v=complete();v.core.push(text('FCR_INTRO_EXCLUSIVE_ENABLED','true'));
+    if(sandbox!==undefined)v.core.push(text('FCR_STANDARD_SANDBOX_ENABLED',sandbox));
+    const r=auditJussPayProduction(v);
+    assert.equal(r.fcrConfigurationReady,false);
+    assert.equal(r.checks.fcr_entitlement_offer_eligible,false);
+    assert.equal(r.subscriptionConfigurationReady,true);
+    assert.equal(r.liveChargingVerified,false);
+  }
+});

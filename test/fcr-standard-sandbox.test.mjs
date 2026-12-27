@@ -135,3 +135,19 @@ test('consent content/time and immutable session and first receipt anchors fail 
   await f.state.storage.put('standardConsentSession:cs_test_fcrstandard',{...stored,capturedAt:null});
   assert.deepEqual(await f.billing.readEntitlements(),[]);
 });
+
+test('standard sandbox receipts and explicit consent cannot be promoted to live by mode drift',async()=>{
+  const f=fixture();await f.checkout();f.paid();await f.evt();
+  assert.equal((await f.billing.readEntitlements()).length,1);
+  f.env.STRIPE_LIVE='true';
+  assert.deepEqual(await f.billing.readEntitlements(),[]);
+  f.env.FCR_STANDARD_SANDBOX_ENABLED='false';
+  assert.deepEqual(await f.billing.readEntitlements(),[]);
+  // An accepted sandbox consent must never fall through to legacy live checkout.
+  f.env.STRIPE_SECRET_KEY='sk_live_SYNTHETIC_FIXTURE';
+  const before=f.calls.length;
+  const refused=await f.billing.fetch(new Request('https://billing-internal.invalid/checkout',{method:'POST',body:JSON.stringify({subject,product:'fcr',standardConsent:consent})}));
+  assert.equal(refused.status,503);
+  assert.equal((await refused.json()).error,'fcr_standard_sandbox_unavailable');
+  assert.equal(f.calls.length,before);
+});
