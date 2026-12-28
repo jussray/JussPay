@@ -107,7 +107,7 @@ test('optional introductory contract must be exact, approved and first USD $1',(
   assert.equal(plans({APPROVED_PLANS:JSON.stringify({promptos:plan})}).promptos.intro.firstInvoiceAmountMinor,100);
 });
 
-for(const [app,renewal] of Object.entries({chief:2900,thinktank:2100,sol:1600,fcr:3300})){
+for(const [app,renewal] of Object.entries({chief:2900,thinktank:2100,sol:1600})){
   test(`${app} standard recurring offer grants only its own paid entitlement`,async()=>{
     const entitlements=[`${app}.fixture_access`];
     const s=scenario({app,renewal,entitlements,live:true,liveIntroEnabled:false,intro:null,introEnabled:false,
@@ -592,3 +592,16 @@ test('Sites membership selects only the latest valid unexpired entitlement for t
     }
   }
 });
+
+for(const intro of [null,plan.intro]){
+  test(`legacy live FCR ${intro?'introductory':'standard'} checkout cannot charge before paid-access proof is supported`,async()=>{
+    const s=scenario({app:'fcr',renewal:1900,entitlements:['fcr.fixture_access'],live:true,intro});
+    const offer=await worker.fetch(new Request('https://billing.example/offer?product=fcr',{headers:{authorization:'Bearer person-a'}}),s.env);
+    const catalog=await worker.fetch(new Request('https://billing.example/catalog'),s.env);
+    assert.equal(offer.status,503);
+    assert.equal((await catalog.json()).find(row=>row.id==='fcr').purchaseStatus,'unavailable');
+    const checkout=await s.checkout();
+    assert.equal(checkout.status,503);
+    assert.deepEqual(s.calls,[]);
+  });
+}
