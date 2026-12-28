@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import worker from '../worker.mjs';
+import {readFileSync} from 'node:fs';
+import {createHash} from 'node:crypto';
 
 const env = {
   ASSETS: {
@@ -50,4 +52,25 @@ test('discovery files serve publicly with correct content types', async () => {
   const sitemap = await worker.fetch(new Request('https://jusspay.jussco.company/sitemap.xml'), env);
   assert.equal(sitemap.status, 200);
   assert.match(sitemap.headers.get('content-type'), /application\/xml/);
+});
+
+test('public root and index GET/HEAD constrain scripts to locked asset and same-origin navigation', async () => {
+  const html = readFileSync(new URL('../public/index.html', import.meta.url), 'utf8').replace(/\r\n?/g, '\n');
+  const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)];
+  assert.equal(scripts.length, 2);
+  const digests = scripts.map(s => createHash('sha256').update(s[1]).digest('base64'));
+  for (const path of ['/', '/index.html']) {
+    for (const method of ['GET', 'HEAD']) {
+      const response = await worker.fetch(new Request('https://jusspay.jussco.company' + path, {method}), env);
+      const policy = response.headers.get('content-security-policy');
+      assert.ok(policy, 'public landing CSP missing');
+      assert.equal(policy.split(";").find(x => x.includes("script-src")).trim(), "script-src 'self' " + digests.map(d => "'sha256-" + d + "'").join(" "));
+      assert.ok(policy.includes("frame-ancestors 'none'"));
+      assert.ok(policy.includes("object-src 'none'"));
+      assert.ok(policy.includes("img-src 'self' data:"));
+      assert.doesNotMatch(policy.split(';').find(x => x.includes('script-src')), /unsafe-inline|unsafe-eval/);
+      assert.equal(response.headers.get('x-frame-options'), 'DENY');
+      if (method === 'HEAD') assert.equal(await response.text(), '');
+    }
+  }
 });
