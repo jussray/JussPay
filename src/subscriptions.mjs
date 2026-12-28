@@ -98,7 +98,7 @@ function validSandboxCheckout(session,order,mode,subject=null,customerId=null){
   }catch{return false;}
 }
 export function validatePurchase(session,order){
- return !!(session&&order&&session.id===order.session_id&&session.payment_status==="paid"&&session.mode==="payment"&&session.currency===order.currency&&session.amount_total===order.amount_total&&session.metadata?.purchase_id===order.id&&session.metadata?.product_id===order.product_id&&session.metadata?.merchant_id===order.merchant_id&&session.client_reference_id===order.id);
+ return !!(session&&order&&session.id===order.session_id&&session.payment_status==="paid"&&session.mode==="payment"&&session.currency===order.currency&&session.amount_total===order.amount_total&&session.metadata?.purchase_id===order.id&&session.metadata?.product_id===order.product_id&&session.metadata?.merchant_id===order.merchant_id&&session.client_reference_id===order.id&&(order.stripe_customer_id==null||(session.livemode===false&&session.customer===order.stripe_customer_id&&session.metadata?.jusspay_subject===order.customer_id)));
 }
 export function isSubscriptionEvent(event){
   return (["checkout.session.completed","checkout.session.async_payment_succeeded"].includes(event?.type)&&event.data?.object?.mode==="subscription")||
@@ -188,8 +188,8 @@ export async function checkoutTestSubscription(store,env,fetchImpl,subject,input
 // POST /orders/checkout — PR #1's one-time, pre-authorized order checkout (sandbox keys only).
 // Orders are created outside this route (PR #1 required a separate authenticated service;
 // test-plan orders are created by createTestOrder). Prices come only from the server catalog.
-export async function checkoutOneTimeOrder(store,env,fetchImpl,input){
-  if(!testKey(env))return result(503,{error:"sandbox_key_required"});
+export async function checkoutOneTimeOrder(store,env,fetchImpl,input,subject,customerId,accountId){
+  if(env.STRIPE_LIVE!=="false"||!testKey(env))return result(503,{error:"sandbox_key_required"});
   if(!env.STRIPE_SECRET_KEY||!env.CATALOG||!env.APP_ORIGIN)return result(503,{error:"not_configured"});
   if(typeof input?.product_id!=="string"||typeof input?.purchase_id!=="string"||!/^[a-zA-Z0-9_-]{8,100}$/.test(input.purchase_id))return result(400,{error:"invalid_request"});
   let catalog;try{catalog=JSON.parse(env.CATALOG)}catch{return result(503,{error:"catalog_misconfigured"})}
@@ -197,16 +197,23 @@ export async function checkoutOneTimeOrder(store,env,fetchImpl,input){
   if(!product||!Number.isSafeInteger(product.amount)||product.amount<=0||!/^[a-z]{3}$/.test(product.currency)||!product.merchant_id)return result(400,{error:"unknown_product"});
   const order=await store.getOrder(input.purchase_id);
   if(!order||order.product_id!==input.product_id||order.merchant_id!==product.merchant_id||order.amount_total!==product.amount||order.currency!==product.currency||order.status!=="pending")return result(403,{error:"order_not_authorized"});
-  const params=new URLSearchParams({mode:"payment",success_url:env.APP_ORIGIN+"/payment/return?session_id={CHECKOUT_SESSION_ID}",cancel_url:env.APP_ORIGIN+"/payment/cancel",client_reference_id:order.id,"line_items[0][price_data][currency]":product.currency,"line_items[0][price_data][unit_amount]":String(product.amount),"line_items[0][price_data][product_data][name]":product.name,"line_items[0][quantity]":"1","metadata[purchase_id]":order.id,"metadata[product_id]":order.product_id,"metadata[merchant_id]":order.merchant_id});
+  if(typeof subject!=="string"||!subject||order.customer_id!==subject)return result(403,{error:"order_not_authorized"});
+  if(!/^cus_[A-Za-z0-9_]{1,256}$/.test(customerId||"")||!/^acct_[A-Za-z0-9]+$/.test(accountId||"")||(order.stripe_customer_id!=null&&order.stripe_customer_id!==customerId))return result(503,{error:"sandbox_customer_binding_required"});
+  let account,customer;
+  try{account=await fromStripe(env,"account",fetchImpl);}catch{return result(503,{error:"sandbox_customer_binding_unavailable"})}
+  if(account?.id!==accountId||account?.charges_enabled!==true||account?.details_submitted!==true)return result(503,{error:"sandbox_customer_binding_mismatch"});
+  try{customer=await fromStripe(env,"customers/"+encodeURIComponent(customerId),fetchImpl);}catch{return result(503,{error:"sandbox_customer_binding_unavailable"})}
+  if(customer?.id!==customerId||customer?.livemode!==false||customer?.deleted===true||customer?.metadata?.jusspay_subject!==subject)return result(503,{error:"sandbox_customer_binding_mismatch"});
+  const params=new URLSearchParams({mode:"payment",customer:customerId,"metadata[jusspay_subject]":subject,success_url:env.APP_ORIGIN+"/payment/return?session_id={CHECKOUT_SESSION_ID}",cancel_url:env.APP_ORIGIN+"/payment/cancel",client_reference_id:order.id,"line_items[0][price_data][currency]":product.currency,"line_items[0][price_data][unit_amount]":String(product.amount),"line_items[0][price_data][product_data][name]":product.name,"line_items[0][quantity]":"1","metadata[purchase_id]":order.id,"metadata[product_id]":order.product_id,"metadata[merchant_id]":order.merchant_id});
   let response;try{response=await fetchImpl("https://api.stripe.com/v1/checkout/sessions",{method:"POST",headers:{authorization:"Bearer "+env.STRIPE_SECRET_KEY,"content-type":"application/x-www-form-urlencoded","idempotency-key":"jusspay-"+order.id},body:params})}catch{return result(503,{error:"checkout_provider_unavailable"})}
   if(!response.ok)return result(502,{error:"checkout_provider_error"});
   let session;try{session=await response.json()}catch{return result(502,{error:"invalid_provider_response"})}
-  if(!validSandboxCheckout(session,order,"payment"))return result(502,{error:"invalid_provider_response"});
+  if(!validSandboxCheckout(session,order,"payment",subject,customerId))return result(502,{error:"invalid_provider_response"});
   let saved;
   try{
     const current=await store.getOrder(order.id);
-    if(!current||current.status!=="pending"||(current.session_id!==null&&current.session_id!==session.id))saved=false;
-    else{await store.putOrder({...current,session_id:session.id});saved=true;}
+    if(!current||current.status!=="pending"||current.customer_id!==subject||current.product_id!==order.product_id||current.merchant_id!==order.merchant_id||current.amount_total!==order.amount_total||current.currency!==order.currency||(current.stripe_customer_id!=null&&current.stripe_customer_id!==customerId)||(current.session_id!==null&&current.session_id!==session.id))saved=false;
+    else{await store.putOrder({...current,session_id:session.id,stripe_customer_id:customerId});saved=true;}
   }catch{return result(503,{error:"checkout_state_unavailable"})}
   if(!saved)return result(409,{error:"checkout_state_conflict"});
   return result(200,{checkout_url:session.url});
@@ -236,7 +243,7 @@ export async function orderWebhook(store,env,fetchImpl,event){
   // A local paid flag is not an entitlement; downstream fulfillment remains disabled.
   try{
     const latest=await store.getOrder(order.id);
-    if(!latest||latest.status!=="pending"||latest.session_id!==s.id){
+    if(!latest||latest.status!=="pending"||latest.session_id!==s.id||!validatePurchase(current,latest)){
       if(!latest||latest.status!=="paid"||!validatePurchase(current,latest))return result(409,{error:"reconciliation_state_conflict"});
     }else{
       await store.putOrder({...latest,status:"paid"});
