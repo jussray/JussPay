@@ -97,6 +97,9 @@ export default {
     const headers = new Headers(asset.headers);
     for (const [key, value] of Object.entries(HEADERS)) headers.set(key, value);
     headers.set('content-type', 'text/html; charset=utf-8');
+    // Pin the inline landing scripts to the existing locked HTML asset.
+    // The optional navigation helper is same-origin; scene CSS and embedded texture require inline CSS/data images.
+    headers.set('content-security-policy', "default-src 'none'; script-src 'self' 'sha256-bKDLSe/eLflVNMOezKrgrBdpcVZ+Hr/Kce9YuYrdFjs=' 'sha256-UqVSPqOhLaAKdD05dPR3w732OeAo4XfsE2nP5W7oATU='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'");
     headers.delete(COMMIT_HEADER);
     headers.delete(BODY_HEADER);
     const response = new Response(request.method === 'HEAD' ? null : asset.body, {
