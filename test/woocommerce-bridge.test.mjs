@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
-import {introOffer} from '../src/worker.mjs';
+import worker,{introOffer,catalogOfferAvailable} from '../src/worker.mjs';
 import {createWooCommerceBridge} from '../src/woocommerce-bridge.mjs';
 
 const KEY='w'.repeat(48);
@@ -66,7 +66,7 @@ function fixture(overrides={}){
     throw new Error('unexpected route '+path);
   };
   const handle=createWooCommerceBridge({
-    boundedText,digest,fail,json,introOffer,
+    boundedText,digest,fail,json,introOffer,catalogOfferAvailable,
     introEnabled:()=>true,
     plans:()=>({chief:plan}),
     routeUser,
@@ -187,4 +187,46 @@ test('bridge auth and checkout receipt signing keys must be distinct',async()=>{
   assert.equal(response.status,503);
   assert.equal((await response.json()).error,'woocommerce_bridge_unavailable');
   assert.deepEqual(h.calls,[]);
+});
+
+test('Woo offer and checkout cannot drift from the live FCR catalog gate',async()=>{
+  const h=fixture({catalogOfferAvailable,plans:()=>({fcr:{...plan,entitlements:['fcr.member']}})});
+  const env=environment({STRIPE_LIVE:'true',WOOCOMMERCE_PRODUCTS:'["fcr"]'});
+  const offer=await h.handle(request('offer',{product:'fcr',customerRef:CUSTOMER}),env,'offer');
+  assert.equal(offer.status,503);
+  const checkout=await h.handle(request('checkout',{product:'fcr',customerRef:CUSTOMER,orderId:'123',introConsent:consent}),env,'checkout');
+  assert.equal(checkout.status,503);
+  assert.deepEqual(h.calls,[]);
+});
+
+test('native Woo routes deny legacy live FCR and keep configured sandbox offer available',async()=>{
+  const env=environment({WOOCOMMERCE_PRODUCTS:'["fcr","chief"]',
+    APPROVED_PLANS:JSON.stringify(Object.fromEntries(['fcr','chief'].map(product=>[product,{...plan,
+      entitlements:[product+'.member'],intro:{...plan.intro,couponId:'coupon_fixture'}}]))),
+    STRIPE_SECRET_KEY:'sk_test_FIXTURE',INTRODUCTORY_OFFERS_ENABLED:'true'});
+  for(const product of ['fcr','chief']){
+    assert.equal((await worker.fetch(request('offer',{product,customerRef:CUSTOMER}),env)).status,200);
+  }
+  const live={...env,STRIPE_LIVE:'true',STRIPE_SECRET_KEY:'sk_live_FIXTURE',LIVE_INTRODUCTORY_OFFERS_ENABLED:'true'};
+  assert.equal((await worker.fetch(request('offer',{product:'fcr',customerRef:CUSTOMER}),live)).status,503);
+  assert.equal((await worker.fetch(request('checkout',{product:'fcr',customerRef:CUSTOMER,orderId:'123',introConsent:consent}),live)).status,503);
+});
+
+test('blocked live FCR offers do not block reconciliation of an existing Woo receipt',async()=>{
+  const session='cs_live_fixture';
+  const calls=[];
+  const h=fixture({plans:()=>({fcr:{...plan,entitlements:['fcr.member']}}),
+    routeUser:async(_env,subject,path,input)=>{
+      calls.push({subject,path,input});
+      return json({product:'fcr',checkoutSessionId:session,status:'processing',entitlements:[],until:0});
+    }});
+  const key=await crypto.subtle.importKey('raw',new TextEncoder().encode(RECEIPT_KEY),{name:'HMAC',hash:'SHA-256'},false,['sign']);
+  const payload=JSON.stringify(['jusspay-woocommerce-checkout-v2','jussco-store',CUSTOMER,'fcr','123',session]);
+  const receipt=Buffer.from(await crypto.subtle.sign('HMAC',key,new TextEncoder().encode(payload))).toString('base64url');
+  const env=environment({STRIPE_LIVE:'true',WOOCOMMERCE_PRODUCTS:'["fcr"]'});
+  const proof={product:'fcr',customerRef:CUSTOMER,orderId:'123',checkoutSessionId:session,checkoutReceipt:receipt};
+  const response=await h.handle(request('membership',proof),env,'membership');
+  assert.equal(response.status,200);
+  assert.deepEqual(await response.json(),{product:'fcr',status:'processing'});
+  assert.deepEqual(calls,[{subject:'woo:jussco-store:'+CUSTOMER,path:'/checkout-proof',input:{product:'fcr',checkoutSessionId:session}}]);
 });

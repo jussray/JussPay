@@ -7,7 +7,7 @@ const secret=name=>({name,type:'secret_text'});
 const svc=(name,service)=>({name,type:'service',service});
 const durable=name=>({name,type:'durable_object_namespace'});
 const routes=['/health*','/webhook*','/portal*','/entitlements*','/jbh/*','/subscriptions/*','/truthweaver/*','/orders/*','/version*','/catalog*','/checkout*','/offer*','/v1/*'];
-function complete(){return {
+function legacyFixture(){return {
   core:[text('RELEASE_SHA','a'.repeat(40)),text('STRIPE_LIVE'),text('PAYMENTS_ENABLED'),text('LIVE_INTRODUCTORY_OFFERS_ENABLED','false'),text('APPROVED_REFUND_POLICY','account_hold'),text('APP_ORIGIN','https://jusspay.jussco.company'),text('APPROVED_PLANS',JSON.stringify({chief:{approved:true,priceId:'price_fixture',unitAmount:1000,currency:'usd',interval:'month',termsUrl:'https://merchant.example/terms',entitlements:['chief']},fcr:{approved:true,priceId:'price_fcrfixture',unitAmount:1900,currency:'usd',interval:'month',termsUrl:'https://merchant.example/terms',entitlements:['fcr.member']}})),text('FCR_ENTITLEMENT_BRIDGE_ENABLED'),secret('FCR_ENTITLEMENT_BRIDGE_KEY'),text('FCR_ENTITLEMENT_ISSUER','https://fcr-project.supabase.co/auth/v1'),text('FCR_ENTITLEMENT_CODE','fcr.member'),secret('STRIPE_SECRET_KEY'),secret('STRIPE_WEBHOOK_SECRET'),secret('STRIPE_API_VERSION'),svc('AUTH','jusspay-auth'),durable('BILLING'),durable('JBH_ORDERS'),svc('JBH_PRIVATE_WORKER','jbh-private-payment-control'),text('JBH_STRIPE_LIVE'),text('JBH_ORDERS_ENABLED'),text('JBH_LIVE_CHARGES_APPROVED','false'),secret('JBH_FOUNDER_LIVE_APPROVAL'),secret('JBH_LIVE_EMERGENCY_STATE'),text('JBH_PERSISTENT_PRICES_ENABLED'),text('JBH_AUTOMATIC_TAX_ENABLED'),secret('JBH_CATALOG'),secret('JBH_STRIPE_PRICE_MAP'),secret('JBH_SHIPPING'),secret('JBH_VENDOR_SALES_AUTHORITY'),secret('JBH_STOREFRONT_KEY'),secret('JBH_OWNER_KEY'),secret('JBH_STRIPE_SECRET_KEY'),secret('JBH_STRIPE_WEBHOOK_SECRET'),secret('JBH_STRIPE_API_VERSION'),text('JBH_PRIVATE_LIVE_RECEIPTS_ENABLED'),secret('JBH_PRIVATE_LIVE_RECEIPT_SECRET')],
   site:[svc('AUTH','jusspay-auth')],auth:[text('PROMPTOS_GOOGLE_CLIENT_ID','google-client-id')],
   receiver:[text('JBH_JUSSPAY_LIVE_RECEIPTS_ENABLED'),secret('JBH_JUSSPAY_LIVE_RECEIPT_SECRET'),secret('DATABASE_URL'),secret('JBH_LIVE_AUTHORITY_DATABASE_URL'),svc('JUSSPAY','jusspay')],
@@ -197,10 +197,11 @@ test('configured marker must equal the exact intended release when pinned', () =
   assert.throws(() => auditJussPayProduction(complete(), {expectedReleaseSha: 'main'}), /exact expected release SHA/i);
 });
 
+function complete(){return exclusiveFixture();}
 function exclusiveFixture(){
- const v=complete();
+ const v=legacyFixture();
  const terms='https://foundercontrolroom.org/terms';
- v.core=v.core.map(b=>b.name==='APPROVED_PLANS'?text(b.name,JSON.stringify({fcr:{...monthlyPlan,unitAmount:1500,termsUrl:terms,entitlements:['fcr.member'],intro:{...sandboxIntro,tax:{behavior:'exclusive',productCode:'txcd_10000000'}}}})):b);
+ v.core=v.core.map(b=>b.name==='APPROVED_PLANS'?text(b.name,JSON.stringify({chief:{approved:true,priceId:'price_fixture',unitAmount:1000,currency:'usd',interval:'month',termsUrl:'https://merchant.example/terms',entitlements:['chief']},fcr:{...monthlyPlan,unitAmount:1500,termsUrl:terms,entitlements:['fcr.member'],intro:{...sandboxIntro,tax:{behavior:'exclusive',productCode:'txcd_10000000'}}}})):b);
  v.core.push(text('FCR_INTRO_EXCLUSIVE_ENABLED'),text('FCR_INTRO_EXCLUSIVE_MODE','live'),text('FCR_INTRO_EXCLUSIVE_TERMS_URL',terms),text('FCR_INTRO_EXCLUSIVE_TAX_CODE','txcd_10000000'),text('FCR_INTRO_EXCLUSIVE_TAX_REGISTRATION_ID','taxreg_fixture'));
  return v;
 }
@@ -228,12 +229,12 @@ test('exclusive FCR checks reject missing, duplicate, wrong-type or mismatched s
 });
 
 test('legacy FCR configuration rejects malformed or ambiguous explicit exclusive flag',()=>{
- const absent=auditJussPayProduction(complete());
- assert.equal(absent.fcrConfigurationReady,true);
- const disabled=complete();disabled.core.push(text('FCR_INTRO_EXCLUSIVE_ENABLED','false'));
- assert.equal(auditJussPayProduction(disabled).fcrConfigurationReady,true);
+ const absent=auditJussPayProduction(legacyFixture());
+ assert.equal(absent.fcrConfigurationReady,false);
+ const disabled=legacyFixture();disabled.core.push(text('FCR_INTRO_EXCLUSIVE_ENABLED','false'));
+ assert.equal(auditJussPayProduction(disabled).fcrConfigurationReady,false);
  for(const bindings of [[text('FCR_INTRO_EXCLUSIVE_ENABLED','yes')],[secret('FCR_INTRO_EXCLUSIVE_ENABLED')],[text('FCR_INTRO_EXCLUSIVE_ENABLED','true'),text('FCR_INTRO_EXCLUSIVE_ENABLED','false')],[text('FCR_INTRO_EXCLUSIVE_ENABLED','false'),text('FCR_INTRO_EXCLUSIVE_ENABLED','false')]]){
-  const v=complete();v.core.push(...bindings);
+  const v=legacyFixture();v.core.push(...bindings);
   const r=auditJussPayProduction(v);
   assert.equal(r.fcrConfigurationReady,false);
   assert.equal(r.configurationReady,false);
@@ -245,19 +246,19 @@ test('legacy FCR configuration rejects malformed or ambiguous explicit exclusive
 
 test('standard FCR sandbox flags cannot confer live readiness or alter other product metadata',()=>{
   for(const bindings of [[text('FCR_STANDARD_SANDBOX_ENABLED','true')],[text('FCR_STANDARD_SANDBOX_ENABLED','yes')],[secret('FCR_STANDARD_SANDBOX_ENABLED')],[text('FCR_STANDARD_SANDBOX_ENABLED','false'),text('FCR_STANDARD_SANDBOX_ENABLED','false')]]){
-    const v=complete();v.core.push(...bindings);
+    const v=legacyFixture();v.core.push(...bindings);
     const r=auditJussPayProduction(v);
     assert.equal(r.fcrConfigurationReady,false);
     assert.equal(r.subscriptionConfigurationReady,true);
     assert.equal(r.liveChargingVerified,false);
   }
-  const off=complete();off.core.push(text('FCR_STANDARD_SANDBOX_ENABLED','false'));
-  assert.equal(auditJussPayProduction(off).fcrConfigurationReady,true);
+  const off=legacyFixture();off.core.push(text('FCR_STANDARD_SANDBOX_ENABLED','false'));
+  assert.equal(auditJussPayProduction(off).fcrConfigurationReady,false);
 });
 
 test('legacy live configuration with exclusive selection rejects standard FCR readiness',()=>{
   for(const sandbox of [undefined,'false']){
-    const v=complete();v.core.push(text('FCR_INTRO_EXCLUSIVE_ENABLED','true'));
+    const v=legacyFixture();v.core.push(text('FCR_INTRO_EXCLUSIVE_ENABLED','true'));
     if(sandbox!==undefined)v.core.push(text('FCR_STANDARD_SANDBOX_ENABLED',sandbox));
     const r=auditJussPayProduction(v);
     assert.equal(r.fcrConfigurationReady,false);
