@@ -69,7 +69,7 @@ function validBody(input,operation){
 }
 
 export function createWooCommerceBridge({
-  boundedText,digest,fail,json,introOffer,introEnabled,plans,routeUser
+  boundedText,digest,fail,json,introOffer,introEnabled,catalogOfferAvailable,plans,routeUser
 }){
   return async function handleWooCommerceBridge(request,env,operation){
     try{
@@ -116,7 +116,8 @@ export function createWooCommerceBridge({
       }
 
       if(env.PAYMENTS_ENABLED!=='true'||env.APPROVED_REFUND_POLICY!=='account_hold'||
-         !introEnabled(env)||!plan?.intro?.tax)fail(503,'checkout_unavailable');
+         !introEnabled(env)||!plan?.intro?.tax||
+         (input.product==='fcr'&&!catalogOfferAvailable(input.product,plan,env)))fail(503,'checkout_unavailable');
 
       if(operation==='offer')return json({product:input.product,...introOffer(plan,env)});
 

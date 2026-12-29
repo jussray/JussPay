@@ -4,27 +4,29 @@ import {checkoutOneTimeOrder,checkoutTestSubscription,TEST_PLANS} from '../src/s
 
 const plan=TEST_PLANS.one;
 const subject='customer_fixture',customer='cus_fixture';
-const oneTime={id:'purchase_fixture',product_id:'api',merchant_id:'jussco',amount_total:1000,currency:'usd',status:'pending',session_id:null};
+const oneTime={id:'purchase_fixture',product_id:'api',merchant_id:'jussco',amount_total:1000,currency:'usd',status:'pending',session_id:null,customer_id:subject,stripe_customer_id:null};
 const recurring={...oneTime,product_id:plan.product_id,merchant_id:plan.merchant_id,amount_total:plan.amount,currency:plan.currency,plan:plan.id};
-const env={STRIPE_SECRET_KEY:'sk_test_fixture',APP_ORIGIN:'https://example.invalid',CATALOG:JSON.stringify({api:{name:'API',amount:1000,currency:'usd',merchant_id:'jussco'}})};
+const env={STRIPE_LIVE:'false',STRIPE_SECRET_KEY:'sk_test_fixture',APP_ORIGIN:'https://example.invalid',CATALOG:JSON.stringify({api:{name:'API',amount:1000,currency:'usd',merchant_id:'jussco'}})};
 const price={id:plan.price_id,product:plan.stripe_product_id,active:true,livemode:false,type:'recurring',currency:plan.currency,unit_amount:plan.amount,recurring:{interval:'month',interval_count:1,usage_type:'licensed'}};
 function setup(order,mode,patch={}){
   const initial=structuredClone(order);
   let current=structuredClone(order),writes=0;
   const calls=[];
   const session={id:'cs_test_fixture',url:'https://checkout.stripe.com/c/pay/cs_test_fixture#fidfixture%2Fencoded',mode,livemode:false,status:'open',payment_status:'unpaid',currency:order.currency,amount_total:order.amount_total,
-    client_reference_id:order.id,metadata:{purchase_id:order.id,product_id:order.product_id,merchant_id:order.merchant_id,...(mode==='subscription'?{jusspay_subject:subject}:{})},
-    ...(mode==='subscription'?{customer}:{})};
+    client_reference_id:order.id,metadata:{purchase_id:order.id,product_id:order.product_id,merchant_id:order.merchant_id,jusspay_subject:subject},
+    customer};
   const fetchImpl=async(url,opts={})=>{
     const path=new URL(url).pathname;
     calls.push({path,method:opts.method||'GET',form:opts.body});
+    if(path==='/v1/account')return Response.json({id:'acct_fixture',charges_enabled:true,details_submitted:true});
+    if(path==='/v1/customers/'+customer)return Response.json({id:customer,livemode:false,metadata:{jusspay_subject:subject}});
     if(path.startsWith('/v1/prices/'))return Response.json(price);
     assert.equal(path,'/v1/checkout/sessions');
     assert.equal(opts.method,'POST');
     return Response.json({...session,...patch});
   };
   const store={getOrder:async id=>id===current.id?current:null,putOrder:async next=>{writes++;current=next;}};
-  const run=()=>mode==='payment'?checkoutOneTimeOrder(store,env,fetchImpl,{product_id:order.product_id,purchase_id:order.id}):
+  const run=()=>mode==='payment'?checkoutOneTimeOrder(store,env,fetchImpl,{product_id:order.product_id,purchase_id:order.id},subject,customer,'acct_fixture'):
     checkoutTestSubscription(store,env,fetchImpl,subject,{plan:plan.id,purchase_id:order.id},customer);
   return {run,calls,session,initial,read:()=>({current,writes})};
 }
@@ -77,10 +79,8 @@ for(const [mode,order] of [['payment',oneTime],['subscription',recurring]]){
       wrong_merchant:{metadata:{...expected.metadata,merchant_id:'other'}},
       wrong_order:{metadata:{...expected.metadata,purchase_id:'other'}},
       wrong_product:{metadata:{...expected.metadata,product_id:'other'}},
-      ...(mode==='subscription'?{
-        wrong_subject:{metadata:{...expected.metadata,jusspay_subject:'another'}},
+      wrong_subject:{metadata:{...expected.metadata,jusspay_subject:'another'}},
         wrong_customer:{customer:'cus_other'},
-      }:{})
     };
     for(const [name,patch] of Object.entries(variations)){
       const f=setup(order,mode,patch);

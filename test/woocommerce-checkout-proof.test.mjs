@@ -29,13 +29,15 @@ const plan={
 };
 
 function fixture(overrides={}){
+  const product=overrides.product??'chief';
+  const sessionId=overrides.live?'cs_live_woo_fixture':'cs_test_woo_fixture';
   const storage=memoryStorage();
   const state={storage,blockConcurrencyWhile:fn=>fn()};
   const calls=[];
   const env={
-    APPROVED_PLANS:JSON.stringify({[product]:{...plan,priceId:overrides.catalogPriceId??plan.priceId}}),
-    STRIPE_LIVE:'false',
-    STRIPE_SECRET_KEY:'sk_test_FIXTURE',
+    APPROVED_PLANS:JSON.stringify({[product]:{...plan,entitlements:[product+'.personal'],priceId:overrides.catalogPriceId??plan.priceId}}),
+    STRIPE_LIVE:overrides.live?'true':'false',
+    STRIPE_SECRET_KEY:overrides.live?'sk_live_FIXTURE':'sk_test_FIXTURE',
     STRIPE_API_VERSION:'test-only',
     STRIPE_FETCH:async url=>{
       const path=new URL(url).pathname;
@@ -46,7 +48,7 @@ function fixture(overrides={}){
         status:overrides.sessionStatus??'complete',
         payment_status:overrides.paymentStatus??'paid',
         mode:'subscription',
-        livemode:false,
+        livemode:Boolean(overrides.live),
         amount_total:100,
         client_reference_id:subject,
         metadata:{jusspay_product:product},
@@ -67,7 +69,7 @@ function fixture(overrides={}){
         id:invoiceId,
         customer:customerId,
         subscription:subscriptionId,
-        livemode:false,
+        livemode:Boolean(overrides.live),
         status:'paid',
         billing_reason:'subscription_create',
         currency:'usd',
@@ -162,4 +164,16 @@ test('suspended billing accounts cannot request Woo checkout proof',async()=>{
   assert.equal((await response.json()).error,'billing_account_suspended');
   assert.deepEqual(f.calls,[]);
   assert.equal(await f.storage.get(`subscription:${subscriptionId}`),undefined);
+});
+
+test('legacy live FCR checkout proof never exposes paid access even after reconciliation',async()=>{
+  const f=fixture({product:'fcr',live:true});
+  await f.seed();
+  const response=await f.prove();
+  assert.equal(response.status,200);
+  assert.deepEqual(await response.json(),{
+    product:'fcr',checkoutSessionId:'cs_live_woo_fixture',status:'processing',entitlements:[],until:0
+  });
+  // Keep the provider subscription ledger for reconciliation and duplicate billing.
+  assert.equal((await f.storage.get(`subscription:${subscriptionId}`)).active,true);
 });

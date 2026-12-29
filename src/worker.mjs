@@ -101,9 +101,12 @@ export function plans(env){
 // no sandbox consent or paid ledger may be interpreted as live authority.
 const fcrStandardSandboxPolicy=env=>env.STRIPE_LIVE!=='true'||
   (env.FCR_STANDARD_SANDBOX_ENABLED!==undefined&&env.FCR_STANDARD_SANDBOX_ENABLED!=='false');
+// Live FCR access requires the provider-bound exclusive paid receipt.
+const unverifiedLiveFcrPlan=(product,plan,env)=>product==='fcr'&&env.STRIPE_LIVE==='true'&&!isFcrExclusive(product,plan);
 // Plan eligibility only; this does not prove provider or checkout readiness.
 export function catalogOfferAvailable(product,plan,env){
   if(!plan || !Object.hasOwn(PRODUCTS,product) || (product===EXACT_MATCH&&(!exactSandbox(env)||env.EXACT_MATCH_SANDBOX_CHECKOUT_ENABLED!=='true')))return false;
+  if(unverifiedLiveFcrPlan(product,plan,env))return false;
   if(!plan.intro)return product==='fcr'&&fcrStandardSandboxPolicy(env)?validFcrStandardSandboxPlan(plan,env):!requiresIntro(env)&&!(product==='fcr'&&env.FCR_INTRO_EXCLUSIVE_ENABLED==='true');
   return Boolean(plan.intro.tax&&(isFcrExclusive(product,plan)?fcrExclusiveCheckoutEnabled(product,plan,env):introEnabled(env)));
 }
@@ -292,7 +295,7 @@ async function thinkTankEntitlementReadback(request,env){
       status:paidThrough?'active':'inactive',...(paidThrough?{paidThrough}:{})});
   }catch{fail(503,'membership_unavailable');}
 }
-const wooCommerceBridge=createWooCommerceBridge({boundedText,digest,fail,json,introOffer,introEnabled,plans,routeUser});
+const wooCommerceBridge=createWooCommerceBridge({boundedText,digest,fail,json,introOffer,introEnabled,catalogOfferAvailable,plans,routeUser});
 
 // Public contract for app-server integrations; legacy routes remain authoritative.
 // Do not alias provider callbacks, JBH, sandbox-only or merchant-specific routes.
@@ -458,6 +461,7 @@ export class BillingAccount {
       if(!validFcrSubject(input.subject,this.env))fail(403,'invalid_identity');
       if(!validFcrStandardConsent(input.standardConsent,selectedPlan))fail(409,'renewal_consent_required');
     }
+    if(path==='/checkout'&&unverifiedLiveFcrPlan(input.product,selectedPlan,this.env))fail(503,'fcr_provider_context_unverified');
     // A promised $1 first month must never silently turn into regular-price checkout.
     if(path==='/checkout'&&!selectedPlan.intro&&(input.introConsent!==undefined||requiresIntro(this.env)||(input.product==='fcr'&&this.env.FCR_INTRO_EXCLUSIVE_ENABLED==='true')))fail(503,'introductory_offer_required');
     if(path==='/checkout'&&selectedPlan.intro){
@@ -492,6 +496,12 @@ export class BillingAccount {
     }
     const p=selectedPlan;const exclusiveFcr=isFcrExclusive(input.product,p);
     const fcrContext=exclusiveFcr||standardFcr?fcrBillingContext(this.env):null;
+    // Unverified live FCR subscriptions are not access rights, but still
+    // block duplicate billing until the existing subscription is reconciled.
+    if(input.product==='fcr'&&this.env.STRIPE_LIVE==='true'){
+      const rows=await this.state.storage.list({prefix:'subscription:'});
+      if([...rows.values()].some(row=>row?.product==='fcr'&&row.active&&row.until>Date.now()/1000))fail(409,'already_subscribed');
+    }
     const rights=await this.readEntitlements();if(rights.some(x=>x.product===input.product))fail(409,'already_subscribed');
     const price=await stripe(this.env,`prices/${encodeURIComponent(p.priceId)}?expand%5B%5D=product`);
     if(!price.product?.active || price.product.livemode!==(this.env.STRIPE_LIVE==='true') || price.product?.id!==stripeConfiguration(this.env).products[input.product] || !price.active || price.livemode!==(this.env.STRIPE_LIVE==='true') || price.unit_amount!==p.unitAmount || price.currency!==p.currency || price.recurring?.interval!==p.interval || price.recurring?.interval_count!==1 || price.recurring?.usage_type==='metered')fail(503,'price_configuration_mismatch');
@@ -642,8 +652,9 @@ export class BillingAccount {
     const {row}=await this.subscriptionRow(subscription,customer,input.subject);
     if(row.product!==product)fail(403,'checkout_product_mismatch');
     await this.state.storage.put(`subscription:${subscription}`,row);
-    return json({product,checkoutSessionId:sessionId,status:row.active?'active':'processing',
-      entitlements:row.active?row.entitlements:[],until:row.active?row.until:0});
+    const active=row.active&&!unverifiedLiveFcrPlan(product,plan,this.env);
+    return json({product,checkoutSessionId:sessionId,status:active?'active':'processing',
+      entitlements:active?row.entitlements:[],until:active?row.until:0});
   }
   async readEntitlements(requireVerifiedFcr=false){
     if(await this.isSuspended())return [];
@@ -652,11 +663,12 @@ export class BillingAccount {
     for(const [key,row] of rows){
       const plan=Object.hasOwn(catalog,row.product)?catalog[row.product]:null;
       if(!row.active||!(row.until>now)||!plan||plan.priceId!==row.priceId)continue;
-      if(row.product==='fcr'&&!plan.intro&&!fcrStandardSandboxPolicy(this.env)){
-        // The protected FCR bridge must not derive a paid claim from a legacy subscription row.
+      if(unverifiedLiveFcrPlan(row.product,plan,this.env)){
+        // A legacy live FCR row, including a generic introductory receipt,
+        // lacks the FCR-specific provider, subject and paid-period binding.
+        // Never project it as paid through either generic or protected readback.
         if(requireVerifiedFcr)fail(503,'fcr_provider_context_unverified');
-        const subscription=key.slice('subscription:'.length);
-        if(row.standardSandbox===true||await this.state.storage.get(`standardVerified:${subscription}`))continue;
+        continue;
       }
       if(row.product==='fcr'&&!plan.intro&&fcrStandardSandboxPolicy(this.env)){
         if(!validFcrStandardSandboxPlan(plan,this.env))continue;
@@ -983,7 +995,7 @@ export class BillingAccount {
     }else if(path==='/orders/checkout'){
       const parsed=(()=>{try{return {value:JSON.parse(input.raw||'{}')};}catch{return {error:json({error:'invalid_json'},400)};}})();
       if(parsed.error)return parsed.error;
-      r=await checkoutOneTimeOrder(store,env,fetchImpl,parsed.value);
+      r=await checkoutOneTimeOrder(store,env,fetchImpl,parsed.value,input.subject,await this.state.storage.get('customer'),stripeConfiguration(env).accountId);
     }else return json({error:'not_found'},404);
     return json(r.body,r.status);
   }

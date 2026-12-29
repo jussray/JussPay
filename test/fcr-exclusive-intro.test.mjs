@@ -249,3 +249,13 @@ test('partial legacy context, missing proof or unverified later renewal history 
     assert.deepEqual(await s.billing.readEntitlements(),[]);
   }
 });
+
+test('legacy active FCR billing record blocks exclusive replacement without granting paid access',async()=>{
+  const s=scenario();
+  await s.state.storage.put('subscription:sub_legacy',{product:'fcr',active:true,priceId:'price_legacy',until:Math.floor(Date.now()/1000)+3600});
+  assert.deepEqual(await s.billing.readEntitlements(),[]);
+  const response=await s.checkout();
+  assert.equal(response.status,409);
+  assert.equal((await response.json()).error,'already_subscribed');
+  assert.equal(s.calls.filter(c=>c.pathname==='/v1/checkout/sessions'&&c.method==='POST').length,0);
+});

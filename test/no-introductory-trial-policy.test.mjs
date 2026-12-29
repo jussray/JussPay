@@ -41,9 +41,11 @@ test('live standard recurring plans do not require an unauthorized $1 introducto
     STRIPE_LIVE: 'true',
     LIVE_INTRODUCTORY_OFFERS_ENABLED: 'false',
   };
-  for (const product of ['promptos', 'chief', 'thinktank', 'sol', 'fcr']) {
+  for (const product of ['promptos', 'chief', 'thinktank', 'sol']) {
     assert.equal(catalogOfferAvailable(product, standardPlan, liveWithoutIntro), true, product);
   }
+  // Legacy FCR must not charge until a provider-bound paid receipt is supported.
+  assert.equal(catalogOfferAvailable('fcr', standardPlan, liveWithoutIntro), false);
   // The new sandbox flag cannot authorize the pre-existing live offer.
   assert.equal(catalogOfferAvailable('fcr', standardPlan, {...liveWithoutIntro,FCR_STANDARD_SANDBOX_ENABLED:'true'}), false);
 });

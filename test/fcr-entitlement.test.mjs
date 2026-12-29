@@ -78,8 +78,24 @@ test('live FCR standard row cannot establish paid membership without provider re
   assert.equal(inactive.status,200);
   assert.equal((await inactive.json()).status,'inactive');
   await state.storage.put('subscription:sub_unpaid',{product:'fcr',active:true,priceId:'price_liveFixture',until});
-  // Only the generic legacy read remains available; never authorize FCR from it.
-  assert.equal((await billing.readEntitlements(false)).length,1);
+  // Generic user readback must also suppress unverified live FCR rows.
+  assert.deepEqual(await billing.readEntitlements(false),[]);
+  const res=await worker.fetch(req(),env);
+  assert.equal(res.status,503);
+  assert.equal((await res.json()).error,'membership_unavailable');
+});
+
+test('legacy live FCR introductory receipt cannot establish a verified paid entitlement',async()=>{
+  const subject=issuer+'#'+userId;
+  const {env,state,billing}=combinedEnv({subject});
+  Object.assign(env,{STRIPE_LIVE:'true',FCR_STANDARD_SANDBOX_ENABLED:'false',
+    FCR_ENTITLEMENT_BRIDGE_ENABLED:'true',FCR_ENTITLEMENT_BRIDGE_KEY:key,
+    FCR_ENTITLEMENT_ISSUER:issuer,FCR_ENTITLEMENT_CODE:entitlement,
+    APPROVED_PLANS:JSON.stringify({fcr:{approved:true,priceId:'price_liveFixture',unitAmount:1500,currency:'usd',interval:'month',termsUrl:'https://fixture.example/terms',entitlements:[entitlement],intro:{approved:true,firstInvoiceAmountMinor:100,couponId:'coupon_fixture',renewalConsentRequired:true,tax:{behavior:'inclusive',productCode:'txcd_12345678'}}}})});
+  await state.storage.put('customer','cus_fixture');
+  await state.storage.put('subscription:sub_legacy',{product:'fcr',active:true,priceId:'price_liveFixture',until});
+  await state.storage.put('introVerified:sub_legacy',{customer:'cus_fixture',priceId:'price_liveFixture',couponId:'coupon_fixture',amountPaid:100,taxCode:'txcd_12345678'});
+  assert.deepEqual(await billing.readEntitlements(false),[]);
   const res=await worker.fetch(req(),env);
   assert.equal(res.status,503);
   assert.equal((await res.json()).error,'membership_unavailable');
