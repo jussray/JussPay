@@ -22,22 +22,33 @@ async function loadAccount(){
   $('catalog').replaceChildren();
   for(const offer of offers){
     const section=text('div','');section.className='offer';section.append(text('h3',offer.name));
-    const validPrice=Number.isSafeInteger(offer.unitAmount)&&offer.unitAmount>0&&typeof offer.currency==='string'&&offer.currency==='usd'&&['month','year'].includes(offer.interval);
+    const validPrice=Number.isSafeInteger(offer.unitAmount)&&offer.unitAmount>0&&offer.currency==='usd'&&['month','year'].includes(offer.interval);
     const price=validPrice?money(offer.unitAmount,offer.currency)+' / '+offer.interval:'Unavailable';
-    section.append(text('p',offer.introOffer?'First month '+money(offer.introOffer.firstInvoiceAmountMinor,offer.currency||'usd')+'; then '+price:price));
-    const purchase=text('button','Sandbox checkout');purchase.type='button';purchase.disabled=!validPrice||offer.purchaseStatus!=='requires_provider_validation';
+    const nativeIntro=offer.introOffer;
+    const configured=offer.introPricing;
+    const validSandboxIntro=validPrice&&offer.interval==='month'&&nativeIntro?.approved===true&&nativeIntro.billingMode==='test'&&nativeIntro.firstInvoiceAmountMinor===100&&nativeIntro.renewalAmountMinor===offer.unitAmount&&nativeIntro.renewalInterval==='month';
+    const plannedAmount=configured?.firstInvoiceAmountMinor??configured?.firstInvoiceSubtotalMinor;
+    const plannedRenewal=configured?.renewalAmountMinor??configured?.renewalSubtotalMinor;
+    const plannedInterval=configured?.renewalInterval??configured?.interval;
+    const validPlanned=validPrice&&offer.interval==='month'&&configured?.configuredPricingApproved===true&&configured.checkoutReady===false&&configured.providerAvailabilityVerified===false&&plannedAmount===100&&plannedRenewal===offer.unitAmount&&plannedInterval==='month';
+    let terms;
+    try{const u=new URL(offer.termsUrl);if(u.protocol==='https:'&&!u.username&&!u.password)terms=u;}catch{}
+    const checkoutAllowed=Boolean(validSandboxIntro&&offer.purchaseStatus==='requires_provider_validation'&&terms);
+    if(checkoutAllowed||validPlanned){const amount=checkoutAllowed?nativeIntro.firstInvoiceAmountMinor:plannedAmount;const tax=!checkoutAllowed&&configured.taxAddedAtCheckout===true?' plus applicable tax':'';section.append(text('p','First month '+money(amount,offer.currency)+tax+'; then '+price+(checkoutAllowed?' (sandbox terms)':' · configured pricing; checkout unavailable')));}
+    else section.append(text('p',price+(offer.purchaseStatus==='requires_provider_validation'?' · checkout unavailable':'')));
+    const purchase=text('button',checkoutAllowed?'Sandbox checkout':'Checkout unavailable');purchase.type='button';purchase.disabled=!checkoutAllowed;
     let consent;
-    if(offer.introOffer){
+    if(checkoutAllowed){
       const label=text('label','');consent=document.createElement('input');consent.type='checkbox';label.append(consent,document.createTextNode(' I accept the introductory terms and automatic renewal.'));section.append(label);
-      try{const terms=new URL(offer.termsUrl);if(terms.protocol!=='https:'||terms.username||terms.password)throw Error();const link=text('a','Read terms');link.href=terms.href;link.target='_blank';link.rel='noopener noreferrer';section.append(link);}catch{purchase.disabled=true;}
+      const link=text('a','Read terms');link.href=terms.href;link.target='_blank';link.rel='noopener noreferrer';section.append(link);
     }
     purchase.addEventListener('click',async()=>{
-      if(epoch!==current||!token)return;
-      if(consent&&!consent.checked){status('Review and accept the renewal terms first.');return;}
+      if(epoch!==current||!token||!checkoutAllowed||purchase.disabled)return;
+      if(!consent?.checked){status('Review and accept the renewal terms first.');return;}
       purchase.disabled=true;
-      try{const body={product:offer.id};if(consent)body.introConsent={acceptsTerms:true,acceptsAutomaticRenewal:true,firstInvoiceAmountMinor:offer.introOffer.firstInvoiceAmountMinor,renewalAmountMinor:offer.unitAmount,interval:offer.interval,termsUrl:offer.termsUrl};
+      try{const body={product:offer.id,introConsent:{acceptsTerms:true,acceptsAutomaticRenewal:true,firstInvoiceAmountMinor:nativeIntro.firstInvoiceAmountMinor,renewalAmountMinor:offer.unitAmount,interval:offer.interval,termsUrl:offer.termsUrl}};
         const result=await call('checkout',{method:'POST',body});if(epoch===current&&token)redirectProvider(result.url,'checkout.stripe.com');
-      }catch(e){status(e.message);}finally{purchase.disabled=false;}
+      }catch(e){status(e.message);}finally{purchase.disabled=!checkoutAllowed||epoch!==current||!token;}
     });section.append(purchase);$('catalog').append(section);
   }
   $('auth').hidden=true;$('private').hidden=false;status('Verified account. Sandbox mode.');
