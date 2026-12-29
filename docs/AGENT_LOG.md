@@ -21,3 +21,17 @@
 - Exact local proof: 6/9 baseline with three new regression cases failing; 9/9 candidate pass and combined suite 676/676, zero skips, OS network-isolated. No browser/device, provider, authenticated signup, hosted CI or live deployment claim.
 - Rollback: revert the eventual separately reviewed commit on the protected lane, without changes to billing, provider settings, account records or live switch.
 - Founder direction: public signup and account functionality first, but each provider/account, tenant and payment gate remains separately verified.
+
+## 2026-12-29 — founder-confirmed pricing policy clarification (source-only)
+- Base exact native JussPay main `41f991f4187c4996221d6dbf9f0745259eaf8cfa`.
+- Founder clarified the $1 offer is included. PromptOS only: one-time first calendar month per eligible new account, applicable tax, separately opted-in renewal tiers and product-specific gating. Replace stale blanket denial in README and safety gate; keep live switches off and existing payment/reconciliation implementation unchanged, no implied purchase availability. Manual services are written-scope first and distinct.
+- Existing R4+ private candidate models actual account-bound trial/renewal requirements; this documentation correction does not import or activate it, does not claim provider or hosted runtime evidence. No provider/secret/route/account writes or price changes.
+- Rollback: protected reviewed revert of documentation and test contract changes; never rollback to inaccurate current pricing messaging or arm a price.
+- Exact full regression (same expanded tests against original source): 682/684 → 684/684, zero skips. Native npm run check passed. No actual provider requests; fixture-only verification, hosted evidence separate.
+
+## 2026-12-29 — catalog pricing disclosure versus checkout eligibility
+- Exact main `41f991f4187c4996221d6dbf9f0745259eaf8cfa`; the generic catalog previously exposed `introOffer` even when `purchaseStatus=unavailable`. Existing FCR exclusive policy and production-readiness fixtures intentionally select their separate product-specific gate; the generic live-intro flag is not a global kill switch in this contract.
+- Preserve configured approved introductory terms in `introPricing` with explicit `purchaseStatus`, `checkoutReady=false`, `providerAvailabilityVerified=false`. Expose `introOffer` only with `requires_provider_validation`. No checkout authority, prices, account/receipt/entitlement processing or provider mode changed.
+- Proof: original 1/6 versus candidate 6/6 focused tests; actual existing introductory and FCR-exclusive suites plus new tests 63/63 zero skips with ambient fetch forbidden. Fixture only, not live checkout. Native live catalog observed zero active prices/products in separate read-only review.
+- Rollback: leave candidate unapplied or protected reviewed revert; no provider or live-switch state changed. Review dependent clients for compatible display and continue exact-head CI/independent review before release.
+- Reconciled together with founder-confirmed pricing wording: same expanded native full test command original 683/690 → combined candidate 690/690; zero skips. Native npm run check passed. No live request, offer price, billing flag or provider mutation.

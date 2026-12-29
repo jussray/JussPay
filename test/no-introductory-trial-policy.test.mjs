@@ -9,9 +9,12 @@ const readme = read('../README.md');
 const safety = read('../PAYMENT_SAFETY_GATE.md');
 const wrangler = read('../wrangler.jsonc');
 
-test('founder pricing policy does not authorize a $1 first-month trial', () => {
+test('founder pricing policy includes the approved PromptOS offer but does not activate it', () => {
   for (const document of [readme, safety]) {
-    assert.match(document, /No \$1 first-month trial or introductory offer is authorized\./i);
+    assert.match(document, /Founder-approved PromptOS pricing includes \$1 USD plus applicable tax once for the first calendar month of eligible new account use/i);
+    assert.match(document, /Pricing approval is not live activation/i);
+    assert.match(document, /Everyday \$6\.99\/month, Pro \$12\.99\/month, Business \$29\.99\/month/i);
+    assert.doesNotMatch(document, /No \$1 first-month trial or introductory offer is authorized\./i);
     assert.doesNotMatch(document, /eligible (?:new )?(?:app )?subscriptions? (?:require|start at) an? \$1/i);
     assert.doesNotMatch(document, /first invoice (?:is|at|paid at) exactly? \$1/i);
   }
@@ -36,7 +39,7 @@ const standardPlan = Object.freeze({
   entitlements: ['promptos.personal_prompts'],
 });
 
-test('live standard recurring plans do not require an unauthorized $1 introductory offer', () => {
+test('live standard recurring plans do not require an unactivated $1 introductory offer', () => {
   const liveWithoutIntro = {
     STRIPE_LIVE: 'true',
     LIVE_INTRODUCTORY_OFFERS_ENABLED: 'false',

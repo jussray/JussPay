@@ -28,6 +28,10 @@ The provider callbacks remain on their existing signed webhook URLs. JBH, TruthW
 
 Do not expose private service tokens to browsers, enable charges from this document, use caller-supplied prices, or infer access from checkout redirects. No new public hostname, route, CORS policy, Stripe configuration, or activation change is included. Deployment and real provider verification are independent requirements.
 
+## Catalog pricing and availability
+
+The catalog keeps configured introductory pricing visible in `introPricing`, with `configuredPricingApproved`, `purchaseStatus`, `checkoutReady=false` and `providerAvailabilityVerified=false`. An unavailable entry does not include `introOffer`. The legacy `introOffer` field is returned only when the existing product and checkout gates classify the entry as `requires_provider_validation`; it is not a guarantee that provider validation or checkout will succeed. Clients must use `purchaseStatus` and the authenticated offer/checkout routes, never treat configured terms as charge authority. FCR's existing product-specific exclusive eligibility remains separate from generic introductory configuration. Existing paid receipt and reconciliation behavior is unchanged.
+
 ## Verification
 
 Run `npm run check` and `npm test` against the exact candidate commit. The v1 regression tests cover route/response parity, disabled-payment behavior, protected-route behavior, method validation, excluded routes, and product-specific bridge compatibility. The existing full suite remains required. A green source test run alone does not prove deployed availability, payment processing, or fulfillment.
