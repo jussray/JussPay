@@ -53,7 +53,7 @@ ${registrationEnabled ? '<p><a href="/create-account">Create account</a></p>' : 
 
 const SCRIPT = `'use strict';
 const $=id=>document.getElementById(id);
-let config=null,token=null,busy=false,expiryTimer=null;
+let config=null,token=null,busy=false,expiryTimer=null,connectionEpoch=0,configPending=false;
 const oauthKey='jusspay.oauth.pkce.v1';
 const callback=new URL(location.href);
 const callbackCode=callback.searchParams.get('code');
@@ -77,16 +77,19 @@ async function providerLogout(value){
   try{await fetch(config.url+'/auth/v1/logout?scope=local',{method:'POST',
     headers:{apikey:config.key,authorization:'Bearer '+value},credentials:'omit',redirect:'error',cache:'no-store'});}catch{}
 }
-async function acceptSession(result){
+async function acceptSession(result,current){
+    if(current!==connectionEpoch)return;
     if(typeof result.access_token!=='string'||result.access_token.length>8185||
       !/^[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+$/.test(result.access_token))
       throw new Error('Sign-in could not be verified.');
     token=result.access_token;
     const verified=await fetch('/account/session',{headers:{authorization:'Bearer '+token},
       credentials:'omit',redirect:'error',cache:'no-store'});
+    if(current!==connectionEpoch)return;
     if(verified.status===403)throw new Error('Additional account verification is required. Sign-in remains locked.');
     if(!verified.ok)throw new Error('Account verification unavailable. Please try again.');
     const identity=await verified.json();
+    if(current!==connectionEpoch)return;
     if(identity.authenticated!==true||!['customer','founder'].includes(identity.role))
       throw new Error('Sign-in could not be verified.');
     if(!Number.isFinite(result.expires_in)||result.expires_in<=0)
@@ -96,7 +99,7 @@ async function acceptSession(result){
     $('role').textContent=identity.role==='founder'?'Verified founder':'Verified customer';
     $('auth').hidden=true;$('account').hidden=false;status('Signed in successfully.');
 }
-async function exchangeOAuth(code){
+async function exchangeOAuth(code,current){
   const raw=sessionStorage.getItem(oauthKey);
   sessionStorage.removeItem(oauthKey);
   const pending=JSON.parse(raw||'null');
@@ -108,24 +111,25 @@ async function exchangeOAuth(code){
     body:JSON.stringify({auth_code:code,code_verifier:pending.verifier}),
     credentials:'omit',redirect:'error',cache:'no-store'});
   if(!response.ok)throw Error('Sign-in could not be verified. Start again.');
-  await acceptSession(await response.json());
+  await acceptSession(await response.json(),current);
 }
 async function beginOAuth(provider){
   if(busy||token||!enabledProviders().includes(provider))return;
-  controls(true);status('Opening secure sign-in…');
+  const current=connectionEpoch;controls(true);status('Opening secure sign-in…');
   try{
     const verifier=encode(crypto.getRandomValues(new Uint8Array(32)));
     const challenge=encode(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(verifier))));
+    if(current!==connectionEpoch)return;
     sessionStorage.setItem(oauthKey,JSON.stringify({provider,origin:config.url,verifier,at:Date.now()}));
     const url=new URL(config.url+'/auth/v1/authorize');
     url.search=new URLSearchParams({provider,redirect_to:location.origin+'/account',code_challenge:challenge,code_challenge_method:'s256'}).toString();
     location.assign(url.href);
-  }catch{try{sessionStorage.removeItem(oauthKey);}catch{}status('Sign-in unavailable. Please try again.');controls(false);}
+  }catch{if(current!==connectionEpoch)return;try{sessionStorage.removeItem(oauthKey);}catch{}status('Sign-in unavailable. Please try again.');controls(false);}
 }
 for(const provider of ['google','apple'])$(provider).addEventListener('click',()=>beginOAuth(provider));
 $('login').addEventListener('submit',async event=>{
   event.preventDefault();if(!config||busy||token)return;
-  const form=event.currentTarget;controls(true);status('Signing in…');
+  const current=connectionEpoch;const form=event.currentTarget;controls(true);status('Signing in…');
   try{
     const response=await fetch(config.url+'/auth/v1/token?grant_type=password',{
       method:'POST',headers:{apikey:config.key,'content-type':'application/json'},
@@ -133,32 +137,43 @@ $('login').addEventListener('submit',async event=>{
       credentials:'omit',redirect:'error',cache:'no-store'});
     if(!response.ok)throw new Error('Sign-in failed. Check your credentials and email confirmation.');
     const result=await response.json();
-    await acceptSession(result);
-  }catch(error){const previous=token;clearSession();void providerLogout(previous);
+    await acceptSession(result,current);
+  }catch(error){if(current!==connectionEpoch)return;const previous=token;clearSession();void providerLogout(previous);
     status(error instanceof Error&&/^(Sign-in failed|Sign-in could|Additional account|Account verification|Invalid session)/.test(error.message)?error.message:'Sign-in unavailable. Please try again.');
-  }finally{form.elements.password.value='';controls(false);}
+  }finally{if(current===connectionEpoch){form.elements.password.value='';controls(false);}}
 });
 $('logout').addEventListener('click',async()=>{
-  if(busy)return;controls(true);const previous=token;clearSession();
-  await providerLogout(previous);status('Signed out.');controls(false);
+  if(busy)return;const current=connectionEpoch;controls(true);const previous=token;clearSession();
+  await providerLogout(previous);if(current===connectionEpoch){status('Signed out.');controls(false);}
 });
-(async()=>{
+async function recoverConfig(initial=false){
+  if(config||configPending)return;
+  const current=connectionEpoch;configPending=true;
   try{
     const response=await fetch('/account/config',{credentials:'omit',redirect:'error',cache:'no-store'});
     if(!response.ok)throw new Error();
     const value=await response.json();
+    if(current!==connectionEpoch)return;
     if(!/^https:\\/\\/[a-z0-9-]+\\.supabase\\.co$/.test(value.url)||
        !/^sb_publishable_[A-Za-z0-9_-]+$/.test(value.key))throw new Error();
     config=value;
-    if(callbackFailed){sessionStorage.removeItem(oauthKey);status('Sign-in could not be verified. Start again.');controls(false);return;}
-    if(callbackCode){
+    if(initial&&callbackFailed){sessionStorage.removeItem(oauthKey);status('Sign-in could not be verified. Start again.');controls(false);return;}
+    if(initial&&callbackCode){
       controls(true);status('Verifying account…');
-      try{await exchangeOAuth(callbackCode);}
-      catch(error){const previous=token;clearSession();void providerLogout(previous);status(error instanceof Error&&/^(Sign-in could|Additional account|Account verification|Invalid session)/.test(error.message)?error.message:'Sign-in could not be verified. Start again.');}
-      finally{controls(false);}
+      try{await exchangeOAuth(callbackCode,current);}
+      catch(error){if(current!==connectionEpoch)return;const previous=token;clearSession();void providerLogout(previous);status(error instanceof Error&&/^(Sign-in could|Additional account|Account verification|Invalid session)/.test(error.message)?error.message:'Sign-in could not be verified. Start again.');}
+      finally{if(current===connectionEpoch)controls(false);}
     }else{status('Sign in to continue.');controls(false);}
-  }catch{status('Sign-in is temporarily unavailable.');}
-})();`;
+  }catch{if(current===connectionEpoch){status('Sign-in is temporarily unavailable.');controls(false);}}
+  finally{if(current===connectionEpoch)configPending=false;}
+}
+window.addEventListener('offline',()=>{
+  connectionEpoch++;configPending=false;config=null;clearSession();controls(false);
+  if($('login').elements?.password)$('login').elements.password.value='';
+  status('Connection lost. Sign-in requires an internet connection.');
+});
+window.addEventListener('online',()=>{void recoverConfig();});
+void recoverConfig(true);`;
 
 export function serveAccountSignin(request,env,baseHeaders) {
   const url=new URL(request.url),path=url.pathname;

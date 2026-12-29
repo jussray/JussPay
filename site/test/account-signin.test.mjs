@@ -112,3 +112,75 @@ test('sign-in offers a reciprocal create-account link only when enrollment works
     assert.doesNotMatch(await response.text(), /href="\/create-account"/);
   }
 });
+
+async function browserFixture(fetcher) {
+  const {runInNewContext}=await import('node:vm');
+  const response=await worker.fetch(request('/account.js'),config);
+  const nodes=new Map(),events=new Map(),requests=[];
+  const el=id=>{
+    if(!nodes.has(id))nodes.set(id,{hidden:['account','social','google','apple'].includes(id),disabled:true,textContent:'',listeners:new Map(),
+      addEventListener(type,fn){this.listeners.set(type,fn);}});
+    return nodes.get(id);
+  };
+  const ctx={document:{getElementById:el},location:{href:origin+'/account',pathname:'/account',origin,assign(){throw Error('unexpected navigation');}},
+    history:{replaceState(){}},URL,URLSearchParams,sessionStorage:{getItem(){return null;},removeItem(){}},
+    window:{addEventListener(type,fn){events.set(type,fn);}},setTimeout:()=>1,clearTimeout(){},
+    fetch:async(url,options)=>{requests.push({url,options});return fetcher(url,options);}};
+  runInNewContext(await response.text(),ctx);
+  const flush=()=>new Promise(resolve=>setImmediate(resolve));
+  await flush();
+  return {el,events,requests,flush};
+}
+const fixtureConfig=()=>new Response(JSON.stringify({url:config.SUPABASE_URL,key:config.SUPABASE_PUBLISHABLE_KEY}));
+test('offline config failure retries once on reconnect without enabling payment',async()=>{
+  let attempts=0;
+  const ui=await browserFixture(async url=>{
+    assert.equal(url,'/account/config');
+    if(++attempts===1)throw Error('offline');
+    return fixtureConfig();
+  });
+  assert.equal(ui.el('signin').disabled,true);
+  assert.equal(ui.el('account').hidden,true);
+  ui.events.get('online')?.();ui.events.get('online')?.();
+  await ui.flush();
+  assert.equal(attempts,2);
+  assert.equal(ui.el('signin').disabled,false);
+  assert.equal(ui.el('account').hidden,true);
+  assert.ok(ui.requests.every(r=>r.options.cache==='no-store'));
+});
+test('disconnect invalidates pending identity response; reconnect requires new sign-in',async()=>{
+  let release,verificationStarted=false;
+  const identity=new Promise(resolve=>{release=resolve;});
+  const ui=await browserFixture(async url=>{
+    if(url==='/account/config')return fixtureConfig();
+    if(url.endsWith('grant_type=password'))return new Response(JSON.stringify({access_token:'fixture.header.signature',expires_in:120}));
+    if(url==='/account/session'){verificationStarted=true;return identity;}
+    throw Error('unexpected request');
+  });
+  const form={elements:{email:{value:'fixture@example.invalid'},password:{value:'fixture-only'}}};
+  const pending=ui.el('login').listeners.get('submit')({preventDefault(){},currentTarget:form});
+  await ui.flush();assert.equal(verificationStarted,true);
+  ui.events.get('offline')?.();ui.events.get('online')?.();await ui.flush();
+  release(new Response(JSON.stringify({authenticated:true,role:'founder'})));
+  await pending;
+  assert.equal(ui.el('account').hidden,true);
+  assert.equal(ui.el('role').textContent,'');
+  assert.equal(ui.el('signin').disabled,false);
+  assert.equal(ui.requests.some(r=>r.url.includes('/api/account/checkout')||r.url.includes('/api/account/portal')),false);
+});
+test('verified account is cleared on disconnect and never restored by reconnect alone',async()=>{
+  const ui=await browserFixture(async url=>{
+    if(url==='/account/config')return fixtureConfig();
+    if(url.endsWith('grant_type=password'))return new Response(JSON.stringify({access_token:'fixture.header.signature',expires_in:120}));
+    if(url==='/account/session')return new Response(JSON.stringify({authenticated:true,role:'customer'}));
+    throw Error('unexpected request');
+  });
+  const form={elements:{email:{value:'fixture@example.invalid'},password:{value:'fixture-only'}}};
+  await ui.el('login').listeners.get('submit')({preventDefault(){},currentTarget:form});
+  assert.equal(ui.el('account').hidden,false);
+  ui.events.get('offline')();assert.equal(ui.el('account').hidden,true);
+  ui.events.get('online')();await ui.flush();
+  assert.equal(ui.el('account').hidden,true);
+  assert.equal(ui.el('role').textContent,'');
+  assert.equal(ui.requests.filter(r=>r.url==='/account/session').length,1);
+});
