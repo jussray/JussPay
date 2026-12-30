@@ -98,7 +98,7 @@ test('JussPay production Worker Previews are isolated and incapable of taking re
   assert.equal(runtime.vars.JBH_LIVE_CHARGES_APPROVED, 'false');
 });
 
-test('JussPay previews enable persisted full-sample logs, traces, and issue detection without changing production settings', () => {
+test('JussPay production and previews enable persisted full-sample logs, traces, and issue detection (D1 observability carrier, Dec 30 approved cont)', () => {
   const runtime = JSON.parse(productionConfig);
   const observability = runtime.previews.observability;
   assert.deepEqual(observability, {
@@ -117,8 +117,11 @@ test('JussPay previews enable persisted full-sample logs, traces, and issue dete
     },
     issues: { enabled: true },
   });
-  assert.equal(Object.hasOwn(runtime, 'observability'), false,
-    'Preview-only observability must not silently change production telemetry');
+  // D1: production observability intentionally enabled so throw routes are
+  // recorded (13 unrecorded scriptThrewException Dec 29). Telemetry only:
+  // payment vars below must stay exactly as they were.
+  assert.deepEqual(runtime.observability, observability,
+    'Production observability must match the persisted preview shape');
   assert.equal(runtime.vars.STRIPE_LIVE, undefined);
   assert.equal(runtime.vars.PAYMENTS_ENABLED, undefined);
   assert.equal(runtime.previews.vars.STRIPE_LIVE, 'false');

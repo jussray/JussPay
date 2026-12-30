@@ -438,7 +438,18 @@ export default {async fetch(request,env){try{
       return json({error:'product_mapping_required'},503);
   }
   return routeUser(env,subject,url.pathname,{product:input.product,introConsent:input.introConsent,standardConsent:input.standardConsent});
-}catch(e){return json({error:e.status?e.message:'internal_error'},e.status||500);}}};
+}catch(e){
+  // D1 observability receipt: metadata only (stage/route-class/status).
+  // Never log secret, body, query, headers, or PII. Fail-closed response
+  // unchanged; no payment state changes on catch.
+  const status=e.status||500;
+  if(status>=500){
+    let routeClass='unknown';
+    try{routeClass=new URL(request.url).pathname.split('/').filter(Boolean)[0]?.replace(/[^a-z0-9_-]/gi,'').slice(0,32)||'root';}catch{}
+    console.error(JSON.stringify({event:'jusspay_fetch_error',stage:'fetch',routeClass,status,errorClass:e.status?'known':'unexpected'}));
+  }
+  return json({error:e.status?e.message:'internal_error'},status);
+}}};
 
 export class BillingAccount {
   constructor(state,env){this.state=state;this.env=env;this.tail=Promise.resolve();}
