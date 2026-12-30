@@ -348,19 +348,24 @@ export default {async fetch(request,env){try{
     return json({service:'JussPay',configured,livePaymentsVerified:false},configured?200:503);
   }
   if(url.pathname==='/catalog' && request.method==='GET'){
-    const catalog=plans(env);let operational=true;try{ready(env);if(env.APPROVED_REFUND_POLICY!=='account_hold')fail(503,'refund_policy_not_approved');}catch{operational=false;}return json(Object.entries(PRODUCTS).filter(([id])=>id!==EXACT_MATCH||Object.hasOwn(catalog,id)).map(([id,name])=>({
-      id,name,
-      purchaseStatus:operational&&env.PAYMENTS_ENABLED==='true'&&Object.hasOwn(stripeConfiguration(env).products,id)&&(siteSandboxRoute?siteSandboxOfferAvailable(id,catalog[id],env):catalogOfferAvailable(id,catalog[id],env))
-        ?'requires_provider_validation':'unavailable',
-      providerAvailabilityVerified:false,offerConfigured:Boolean(catalog[id]),
-      ...(catalog[id]?{unitAmount:catalog[id].unitAmount,currency:catalog[id].currency,
-        interval:catalog[id].interval,termsUrl:catalog[id].termsUrl,
-        entitlements:catalog[id].entitlements,
-        ...(catalog[id].intro?{introOffer:isFcrExclusive(id,catalog[id])?fcrExclusiveOffer(catalog[id],env):{firstInvoiceAmountMinor:100,
-          renewalAmountMinor:catalog[id].unitAmount,renewalInterval:'month',
-          billingMode:env.STRIPE_LIVE==='false'?'test':env.STRIPE_LIVE==='true'?'live':'unknown',
-          approved:catalog[id].intro.approved}}:{})}:{})
-    })));
+    const catalog=plans(env);let operational=true;
+    try{ready(env);if(env.APPROVED_REFUND_POLICY!=='account_hold')fail(503,'refund_policy_not_approved');}catch{operational=false;}
+    return json(Object.entries(PRODUCTS).filter(([id])=>id!==EXACT_MATCH||Object.hasOwn(catalog,id)).map(([id,name])=>{
+      const plan=catalog[id];
+      const purchaseStatus=operational&&env.PAYMENTS_ENABLED==='true'&&Object.hasOwn(stripeConfiguration(env).products,id)&&(siteSandboxRoute?siteSandboxOfferAvailable(id,plan,env):catalogOfferAvailable(id,plan,env))
+        ?'requires_provider_validation':'unavailable';
+      // Configured pricing is separate from a checkout-capable offer. Retain
+      // the approved terms on a paused lane without exposing an actionable
+      // introOffer. Neither state establishes provider or settlement proof.
+      const intro=plan?.intro?(isFcrExclusive(id,plan)?fcrExclusiveOffer(plan,env):{firstInvoiceAmountMinor:100,
+        renewalAmountMinor:plan.unitAmount,renewalInterval:'month',
+        billingMode:env.STRIPE_LIVE==='false'?'test':env.STRIPE_LIVE==='true'?'live':'unknown',
+        approved:plan.intro.approved}):null;
+      return {id,name,purchaseStatus,providerAvailabilityVerified:false,offerConfigured:Boolean(plan),
+        ...(plan?{unitAmount:plan.unitAmount,currency:plan.currency,interval:plan.interval,termsUrl:plan.termsUrl,entitlements:plan.entitlements,
+          ...(intro?{introPricing:{...intro,configuredPricingApproved:plan.intro.approved,purchaseStatus,providerAvailabilityVerified:false,checkoutReady:false},
+            ...(purchaseStatus==='requires_provider_validation'?{introOffer:intro}:{})}:{})}:{})};
+    }));
   }
   if(url.pathname==='/truthweaver/sandbox/checkout')return await handleTruthWeaverSandboxCheckout(request,env);
   if(url.pathname==='/truthweaver/verify-paid')return await handleTruthWeaverProof(request,env);
