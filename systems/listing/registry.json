@@ -1,0 +1,21 @@
+{
+  "schema": "juss-listing-registry/v1",
+  "shared_source": "jussray/founder-control-room systems/listing/registry.json (hub); each repo carries its own entry + guard \u2014 update hub and repo in same wave, never copy-paste drift",
+  "entries": [
+    {
+      "id": "JussPay",
+      "name": "JussPay",
+      "repo": "jussray/JussPay",
+      "status": "blocked",
+      "page_source": "Juss & Co Page",
+      "launch_state": "blocked",
+      "evidence": {
+        "note": "catalogue 0 by design, armed-state ruling owed; no payment activation by this lane",
+        "checked_at": "2026-12-30",
+        "url": "https://github.com/jussray/JussPay"
+      },
+      "trial": "$1 first-month trial STANDS where pricing applies (Ray Dec 29); this carrier flips no switch and activates no payment",
+      "blocker": "catalogue 0 by design, armed-state ruling owed; no payment activation by this lane"
+    }
+  ]
+}
