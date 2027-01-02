@@ -41,3 +41,12 @@
 - Fix both existing sandbox account clients: display configured approved terms separately as unavailable, present explicit consent only for valid test-mode price/terms, fail closed on disabled/stale controls and preserve session, membership, provider and payment activation boundaries. No new public routes, prices, billing flags, secrets or checkout activity.
 - Proof: actual browser script logic tested in isolated DOM/HTTP fixture, 4/8 before and 8/8 after, full native Node suite 698/698 candidate, zero skips; npm check passed. Browser fixture is not live account or provider proof. Independent exact-head CI/review, real account persistence and signed payment/entitlement receipts separate.
 - Rollback: withhold promotion or revert the independently reviewed change through protected PR; no rollback of payment/Access controls.
+
+
+## 2027-01-02 — JussPay Makeover OS and permanent no-money guard
+- Change: added the JussPay-specific Makeover OS, founder command registration, contract test, and this evidence log. The OS focuses on receipt, entitlement, service fulfillment, and founder alerts; it is explicitly non-transactional.
+- Why: service delivery must be observable and failures must notify the founder, without giving agents any ability to move funds or execute real payment APIs.
+- Evidence: candidate base `3177d5f3492eb5016d234ef86eeec296a5610f8f`; branch `feat/jusspay-superthink-superspeed-os-20270102`. Existing package test command includes `test/*.test.mjs`, so the new Node contract test is included without package changes. Hosted exact-head CI is not yet observed.
+- Rollback: revert this single candidate commit on the same branch; preserve prior candidate history.
+- Founder feedback + reason: permanent no-agent-money rule, human decisions reserved for humans, founder-only consequential actions, fail-closed killswitches.
+- Approvals needed: exact-head test/CI and independent review; no payment execution is permitted for agents under any approval.
