@@ -12,3 +12,12 @@ When a user explicitly requests continuation in this repository, recognize stand
 6. Preserve existing repository instructions and security requirements. Use a reviewed change rather than forcing updates to main.
 
 This is a repository-level handoff convention, not a guarantee of assistant memory, automatic command execution, or background work.
+
+
+## JussPay Superthink and Superspeed OS
+
+- `/superthink` is the payment-trust decision OS: Intent → Threat Model → Invariant → Decision. Model lifecycle, idempotency, webhook authenticity, entitlement consistency, ambiguous outcomes, and reconciliation before selecting a proof-backed design.
+- `/superspeed` is the non-transactional verification OS: Inspect → Simulate → Reconcile → Prove. Use contract tests and sandbox-safe fixtures; reconcile receipts and entitlements; verify no live payment action occurred.
+- Both modes are planning/verification metadata only. The agent contract's authority ceiling and Founder Control Room remain authoritative.
+- Kill switches must fail closed across global, repository, payment-provider, privacy/security, and operation scopes. No prompt, skill, tier, agent, or provider may clear or bypass a stop.
+- Absolute prohibition: no agent may charge, collect, transfer, withdraw, spend, purchase, subscribe, invoice, refund, change payouts, activate payments, or otherwise move money. No real payment API execution. Founder-only decisions remain founder-only.
