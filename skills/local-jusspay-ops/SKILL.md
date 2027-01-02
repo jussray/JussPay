@@ -55,11 +55,10 @@
 - Last run (2026-12-02): witness executed — conforming: False, 11 failing checks (the three known stacked blockers: storefront flag false, missing founder-approval/emergency bindings, unconfigured private-receipt lane; live catalog still jusspay_unavailable with 0 products); it also caught the storefront deployed SHA moving to 0c58c5c9df4d (the PR #164 merge deploy). Vendor stamp presumed 2026-11-28, 3.27 days remaining at run time. Release-check tests 16/16 on JussPay main @ 51e7cb9 (which matches the deployed worker's RELEASE_SHA). Logs: ~/workspace/ecosystem-build-20261202/skills-runtime/jusspay-witness-run.txt and jusspay-release-check-test.txt.
 
 
-## Superthink and Superspeed modes
+## Public founder OS command identifiers
 
-- `/superthink` runs Source Truth → Flow Architecture → Money-Path Redteam → Gate Decision. Focus commands: `/superthink payment-flow`, `/superthink merchant`, `/superthink webhook`, `/superthink reconciliation`, `/superthink release-gate`.
-- `/superspeed` runs Quickscan → Isolated Sprint → Parallel Proof → Release Evidence. Focus commands: `/superspeed quickscan`, `/superspeed source-fix`, `/superspeed parallel-tests`, `/superspeed proof`.
-- Both modes are non-authorizing. Preserve the pinned charges-off configuration and all fail-closed checks. Never activate charges, issue refunds, transfer funds, alter merchant/provider settings, handle secrets, deploy, or migrate live state.
+- `/superthink`: request a strategic review.
+- `/superspeed`: request bounded execution planning and proof review.
+- `/makeover`: request a product-experience review.
 
-
-- `/makeover` modernizes read-only payment operations surfaces: Ops Reality → Operator Journey → Safety UX → Build → Proof → Review. Focus with `/makeover operations`, `/makeover merchant-status`, `/makeover receipts`, or `/makeover reconciliation`. Preserve disabled/blocked/pending/failed/verified distinctions; never arm or mutate the live money path.
+Detailed tiers, frameworks, prompts, and repository-specific methods remain in the private founder-controlled profile source. If unavailable, remain read-only. No command grants payment, refund, transfer, merchant/provider, publication, deployment, or human-impacting authority. Preserve charges-off and fail-closed controls. No agent may move money.
