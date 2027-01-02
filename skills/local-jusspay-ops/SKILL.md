@@ -60,3 +60,6 @@
 - `/superthink` runs Source Truth → Flow Architecture → Money-Path Redteam → Gate Decision. Focus commands: `/superthink payment-flow`, `/superthink merchant`, `/superthink webhook`, `/superthink reconciliation`, `/superthink release-gate`.
 - `/superspeed` runs Quickscan → Isolated Sprint → Parallel Proof → Release Evidence. Focus commands: `/superspeed quickscan`, `/superspeed source-fix`, `/superspeed parallel-tests`, `/superspeed proof`.
 - Both modes are non-authorizing. Preserve the pinned charges-off configuration and all fail-closed checks. Never activate charges, issue refunds, transfer funds, alter merchant/provider settings, handle secrets, deploy, or migrate live state.
+
+
+- `/makeover` modernizes read-only payment operations surfaces: Ops Reality → Operator Journey → Safety UX → Build → Proof → Review. Focus with `/makeover operations`, `/makeover merchant-status`, `/makeover receipts`, or `/makeover reconciliation`. Preserve disabled/blocked/pending/failed/verified distinctions; never arm or mutate the live money path.
