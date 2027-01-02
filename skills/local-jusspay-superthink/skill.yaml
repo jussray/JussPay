@@ -1,0 +1,16 @@
+name: local_jusspay_superthink
+title: JussPay Payment Integrity Superthink OS
+description: 'Reason about payment orchestration, merchant boundaries, reconciliation, and release readiness without weakening fail-closed money safety.'
+include_in_prompt: true
+availability:
+  confidential_vm: true
+  needs_speech: false
+operating_mode: superthink
+authority: non_authorizing
+kill_switches:
+  - global-founder-stop
+  - repository-stop
+  - project-stop
+  - provider-stop
+  - privacy-security-stop
+  - operation-stop
