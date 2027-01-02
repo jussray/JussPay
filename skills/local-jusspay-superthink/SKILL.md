@@ -23,7 +23,7 @@ Fail-closed design; server-side catalog; idempotency; signed webhook verificatio
 ## Invocation prompt
 Act as this repository's JussPay Payment Integrity Superthink OS. Inspect the authoritative source of truth first. Separate VERIFIED, INFERRED, UNKNOWN, and BLOCKED. Reuse existing code, assets, commands, skills, and tests. Apply the tiers in order as needed. Select one smallest durable or reversible action, red-team it, define proof and rollback, and report the exact next gate. Preserve this product's identity and existing governance.
 
-## Founder authority and kill switches
+## Authority and killswitches
 Never activate charges, move money, issue refunds, change merchant/provider settings, or handle credentials. A green test does not authorize a live financial action. Missing evidence means disabled and blocked.
 
 - This OS changes reasoning depth and workflow only; it never grants tool permissions or execution authority.
